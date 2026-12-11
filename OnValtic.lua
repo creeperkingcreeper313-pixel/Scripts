@@ -628,6 +628,323 @@ toggleCard(4, "Fake Lag", "Te ves lagueado y con saltos", function(on)
 	end
 end)
 
+-- AI chat
+do
+local HttpService = game:GetService("HttpService")
+local TextChatService = game:GetService("TextChatService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local API_URL = "https://api.groq.com/openai/v1/chat/completions"
+local CONFIG_FILE = "OnValticIA.json"
+local TALK_TIMEOUT = 30
+local config = { key = "", model = "openai/gpt-oss-20b",
+	personality = "Eres un jugador amable y divertido. Respondes en español.",
+	distance = "30", cooldown = "4", everything = true }
+local httpRequest = request or http_request or (syn and syn.request) or (http and http.request)
+if readfile and isfile and isfile(CONFIG_FILE) then
+	local ok, saved = pcall(function()
+		return HttpService:JSONDecode(readfile(CONFIG_FILE))
+	end)
+	if ok and type(saved) == "table" then
+		for key, value in pairs(saved) do
+			if type(value) == type(config[key]) then
+				config[key] = value
+			end
+		end
+	end
+end
+local function saveConfig()
+	if writefile then
+		pcall(writefile, CONFIG_FILE, HttpService:JSONEncode(config))
+	end
+end
+local RULES = " Responde con una sola frase de menos de 120 caracteres, sin emojis."
+	.. " Apto para niños. Nunca insultes, no hables de sexo, drogas, violencia ni política,"
+	.. " no coquetees, no pidas ni des datos personales, no menciones otras apps, enlaces ni regalos."
+	.. " Si te preguntan en serio si eres un bot, di que sí."
+
+-- filter-begin
+local BLOCKED = {
+	"puta", "puto", "mierda", "pendejo", "pendeja", "cabron", "verga", "pene", "vagina", "sexo", "porno",
+	"idiota", "estupido", "imbecil", "marica", "nazi", "droga", "matate", "suicidate", "novia", "novio",
+	"fuck", "shit", "bitch", "sex", "kys", "nigga", "nigger", "discord", "whatsapp", "tiktok", "instagram",
+	"snapchat", "telegram", "youtube", "facebook", "robux", "contraseña", "password", "direccion", "telefono",
+}
+local ACCENTS = { ["á"] = "a", ["é"] = "e", ["í"] = "i", ["ó"] = "o", ["ú"] = "u",
+	["Á"] = "a", ["É"] = "e", ["Í"] = "i", ["Ó"] = "o", ["Ú"] = "u", ["¡"] = " ", ["¿"] = " " }
+
+local function normalize(text)
+	for accented, plain in pairs(ACCENTS) do
+		text = text:gsub(accented, plain)
+	end
+	return " " .. text:lower():gsub("[%p%s]+", " ") .. " "
+end
+
+local function isSafe(text)
+	local lower = text:lower()
+	if lower:find("://") or lower:find("www%.") or lower:find("%.com") or lower:find("%.gg")
+		or lower:find("@") or lower:find("%d[%d%s%-]%d") then
+		return false
+	end
+	local clean = normalize(text)
+	for _, word in ipairs(BLOCKED) do
+		if clean:find(" " .. word .. " ", 1, true) or clean:find(" " .. word .. "s ", 1, true) then
+			return false
+		end
+	end
+	return true
+end
+
+local function hasTrigger(text, triggers)
+	local clean = normalize(text)
+	for word in triggers:gmatch("[^,]+") do
+		if clean:find(normalize(word), 1, true) then
+			return true
+		end
+	end
+	return false
+end
+-- filter-end
+
+local function ask(messages)
+	if not httpRequest then
+		return nil, "Tu executor no permite HTTP"
+	end
+	local key = config.key:gsub("%s", "")
+	if key == "" then
+		return nil, "Falta la API key"
+	end
+	table.insert(messages, 1, { role = "system", content = config.personality .. RULES })
+	local body = {
+		model = config.model,
+		messages = messages,
+		max_completion_tokens = 400,
+		temperature = 0.7,
+	}
+	if config.model:find("gpt-oss", 1, true) then
+		body.reasoning_effort = "low"
+		body.include_reasoning = false
+	end
+	local ok, response = pcall(httpRequest, {
+		Url = API_URL,
+		Method = "POST",
+		Headers = { ["Content-Type"] = "application/json", ["Authorization"] = "Bearer " .. key },
+		Body = HttpService:JSONEncode(body),
+	})
+	if not ok or not response then
+		return nil, "Falló la conexión"
+	end
+	local decoded, data = pcall(HttpService.JSONDecode, HttpService, response.Body)
+	if response.StatusCode ~= 200 then
+		local detail = decoded and data.error and data.error.message or ""
+		return nil, "Error " .. tostring(response.StatusCode) .. ": " .. tostring(detail):sub(1, 90)
+	end
+	local content = decoded and data.choices and data.choices[1] and data.choices[1].message.content
+	if type(content) ~= "string" or content == "" then
+		return nil, "La IA respondió vacío"
+	end
+	content = content:gsub("%s+", " ")
+	local cut = utf8.offset(content, 151)
+	return cut and content:sub(1, cut - 1) or content
+end
+
+
+local function say(text)
+	local ok, result = pcall(function()
+		if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
+			local channel = TextChatService.TextChannels:FindFirstChild("RBXGeneral")
+			assert(channel, "no existe RBXGeneral")
+			return channel:SendAsync(text)
+		end
+		ReplicatedStorage.DefaultChatSystemChatEvents.SayMessageRequest:FireServer(text, "All")
+		return nil
+	end)
+	if not ok then
+		return false, tostring(result)
+	end
+	local state = result and result.Status
+	if state and state ~= Enum.TextChatMessageStatus.Success and state ~= Enum.TextChatMessageStatus.Sending then
+		return false, state.Name
+	end
+	return true
+end
+
+local function distanceTo(other)
+	local mine = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	local theirs = other.Character and other.Character:FindFirstChild("HumanoidRootPart")
+	return mine and theirs and (mine.Position - theirs.Position).Magnitude or math.huge
+end
+
+local function isNear(other)
+	return distanceTo(other) <= (tonumber(config.distance) or 30)
+end
+
+local enabled, busy, lastReply = false, false, 0
+local partner, partnerLast, history, pending = nil, 0, {}, nil
+local status
+
+local function endTalk()
+	partner, pending = nil, nil
+	table.clear(history)
+end
+
+local function active()
+	return enabled and gui.Parent ~= nil
+end
+
+local function answerPending()
+	busy = true
+	while pending and active() do
+		task.wait(math.max(0, lastReply + math.max(tonumber(config.cooldown) or 4, 3) - os.clock()))
+		local message = pending
+		pending = nil
+		if not message or not active() or message.sender ~= partner then
+			break
+		end
+		status.Text = "Pensando..."
+		table.insert(history, { role = "user", content = message.text:sub(1, 200) })
+		while #history > 8 do
+			table.remove(history, 1)
+		end
+		local reply, problem = ask(table.clone(history))
+		if not active() or message.sender ~= partner then
+			break
+		end
+		if not reply then
+			status.Text = problem
+		elseif not isSafe(reply) then
+			status.Text = "Respuesta bloqueada por el filtro"
+		elseif isNear(message.sender) then
+			local sent, reason = say(reply)
+			status.Text = sent and ("Enviado: " .. reply) or ("El chat no lo envió: " .. reason)
+			table.insert(history, { role = "assistant", content = reply })
+			partnerLast = os.clock()
+		else
+			status.Text = "Se alejó antes de responder"
+		end
+		lastReply = os.clock()
+	end
+	busy = false
+end
+
+local seen = {} -- [UserId] = { text, time }, both chat sources may report one message
+local function onMessage(sender, text)
+	if not active() or not sender or sender == player then
+		return
+	end
+	local now = os.clock()
+	local last = seen[sender.UserId]
+	if last and last.text == text and now - last.time < 2 then
+		return
+	end
+	seen[sender.UserId] = { text = text, time = now }
+	if not isNear(sender) then
+		local d = distanceTo(sender)
+		status.Text = sender.DisplayName .. " está lejos" .. (d < math.huge and string.format(" (%d studs)", d) or "")
+		return
+	end
+	if partner and partner ~= sender and (busy or now - partnerLast < TALK_TIMEOUT) and partner.Parent and isNear(partner) then
+		status.Text = "Ignoro a " .. sender.DisplayName .. ": hablo con " .. partner.DisplayName
+		return
+	end
+	if not isSafe(text) then
+		status.Text = "Mensaje ignorado por el filtro"
+		return
+	end
+	if not config.everything and partner ~= sender and not hasTrigger(text, "hola,ola,holi,buenas,hey,hello,hi") then
+		status.Text = "Esperando un saludo"
+		return
+	end
+	if partner ~= sender then
+		endTalk()
+		partner = sender
+	end
+	partnerLast = now
+	pending = { sender = sender, text = text }
+	if not busy then
+		answerPending()
+	end
+end
+
+local options = toggleCard(5, "IA de chat", "Toca aquí para configurarla", function(on)
+	enabled = on
+	endTalk()
+	status.Text = on and "Escuchando el chat cercano" or "IA apagada"
+end, 258)
+
+status = label(options, httpRequest and "IA apagada" or "Tu executor no permite HTTP", 12, COLOR.accent2,
+	UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 36))
+status.TextWrapped = true
+local test = button(options, "Probar IA", UDim2.fromOffset(0, 40), UDim2.new(0.5, -3, 0, 30), COLOR.accent)
+local mode = button(options, "", UDim2.new(0.5, 3, 0, 40), UDim2.new(0.5, -3, 0, 30), COLOR.off)
+local stop = button(options, "Terminar conversación", UDim2.fromOffset(0, 76), UDim2.new(1, 0, 0, 30), COLOR.off)
+
+local function showMode()
+	mode.Text = config.everything and "Todo" or "Solo saludos"
+end
+showMode()
+
+local function field(caption, key, position, size, captionPosition)
+	label(options, caption, 12, COLOR.muted, captionPosition, UDim2.new(0.6, 0, 0, 16))
+	local box = create("TextBox", {
+		Text = config[key],
+		TextColor3 = COLOR.text,
+		TextSize = 12,
+		Font = Enum.Font.Gotham,
+		BackgroundColor3 = COLOR.base,
+		ClearTextOnFocus = false,
+		ClipsDescendants = true,
+		TextWrapped = key == "personality",
+		Position = position,
+		Size = size,
+	}, options)
+	corner(box, 8)
+	connect(box.FocusLost, function()
+		config[key] = box.Text
+		saveConfig()
+	end)
+end
+field("API key de Groq", "key", UDim2.fromOffset(0, 128), UDim2.new(1, 0, 0, 30), UDim2.fromOffset(0, 110))
+field("Personalidad", "personality", UDim2.fromOffset(0, 180), UDim2.new(1, 0, 0, 40), UDim2.fromOffset(0, 162))
+field("Distancia (studs)", "distance", UDim2.new(0.65, 0, 0, 228), UDim2.new(0.35, 0, 0, 28), UDim2.fromOffset(0, 234))
+
+connect(mode.Activated, function()
+	config.everything = not config.everything
+	showMode()
+	saveConfig()
+end)
+connect(stop.Activated, function()
+	endTalk()
+	status.Text = "Conversación terminada"
+end)
+local testing = false
+connect(test.Activated, function()
+	if testing then
+		return
+	end
+	testing = true
+	status.Text = "Probando..."
+	local reply, problem = ask({ { role = "user", content = "hola" } })
+	status.Text = reply and ("Funciona: " .. reply) or problem
+	testing = false
+end)
+
+local function watch(other)
+	connect(other.Chatted, function(text)
+		onMessage(other, text)
+	end)
+end
+for _, other in ipairs(Players:GetPlayers()) do
+	watch(other)
+end
+connect(Players.PlayerAdded, watch)
+connect(TextChatService.MessageReceived, function(message)
+	local source = message.TextSource
+	if source then
+		onMessage(Players:GetPlayerByUserId(source.UserId), message.Text)
+	end
+end)
+end
+
 local ownerTags = {} -- [player] = { tag, humanoid, displayType }
 
 local function removeOwnerTag(target)
