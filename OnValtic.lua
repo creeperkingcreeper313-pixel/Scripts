@@ -1135,21 +1135,53 @@ local function ask(messages, name, insist)
 		HttpService:JSONEncode(rich),
 		HttpService:JSONEncode({ model = model, messages = payload }),
 	}
+	local url = provider.url
+	local headers = { ["Content-Type"] = "application/json", ["Authorization"] = "Bearer " .. key }
+	local function extract(data)
+		local choice = data.choices and data.choices[1]
+		return choice and choice.message and choice.message.content
+	end
+	if provider.id == "gemini" then
+		-- Native endpoint: the new AQ.Ab... keys from AI Studio do not work on the OpenAI-compatible one.
+		local contents = {}
+		for _, message in ipairs(messages) do
+			table.insert(contents, {
+				role = message.role == "assistant" and "model" or "user",
+				parts = { { text = message.content } },
+			})
+		end
+		local base = { systemInstruction = { parts = { { text = system } } }, contents = contents }
+		local full = table.clone(base)
+		full.generationConfig = { maxOutputTokens = 1024, temperature = 0.7 }
+		bodies = { HttpService:JSONEncode(full), HttpService:JSONEncode(base) }
+		url = "https://generativelanguage.googleapis.com/v1beta/models/" .. model:gsub("^models/", "") .. ":generateContent"
+		headers = { ["Content-Type"] = "application/json", ["x-goog-api-key"] = key }
+		extract = function(data)
+			local candidate = data.candidates and data.candidates[1]
+			local parts = candidate and candidate.content and candidate.content.parts
+			local text = {}
+			for _, part in ipairs(parts or {}) do
+				if type(part.text) == "string" and not part.thought then
+					table.insert(text, part.text)
+				end
+			end
+			return table.concat(text)
+		end
+	end
 	local variant = 1
 	local problem = "Falló la conexión"
 	for attempt = 1, 3 do
 		local ok, response = pcall(httpRequest, {
-			Url = provider.url,
+			Url = url,
 			Method = "POST",
-			Headers = { ["Content-Type"] = "application/json", ["Authorization"] = "Bearer " .. key },
+			Headers = headers,
 			Body = bodies[variant],
 		})
 		if ok and type(response) == "table" then
 			local code = tonumber(response.StatusCode)
 			local decoded, data = pcall(HttpService.JSONDecode, HttpService, response.Body or "")
-			if (code == 200 or code == nil) and decoded and type(data) == "table" and data.choices then
-				local choice = data.choices[1]
-				local content = choice and choice.message and choice.message.content
+			if (code == 200 or code == nil) and decoded and type(data) == "table" and (data.choices or data.candidates) then
+				local content = extract(data)
 				if type(content) == "string" then
 					content = cleanReply(content)
 					if content ~= "" then
