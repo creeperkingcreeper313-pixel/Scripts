@@ -634,20 +634,10 @@ local HttpService = game:GetService("HttpService")
 local TextChatService = game:GetService("TextChatService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
--- Los tres usan el formato OpenAI (chat/completions) con "Authorization: Bearer <llave>".
+-- Groq usa el formato OpenAI (chat/completions) con "Authorization: Bearer <llave>".
 local PROVIDERS = {
 	{ id = "groq", name = "Groq", keyHint = "gsk_...", model = "openai/gpt-oss-120b",
 		url = "https://api.groq.com/openai/v1/chat/completions" },
-	{ id = "gemini", name = "Gemini", keyHint = "AIza...", model = "gemini-flash-latest",
-		url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" },
-	{ id = "openai", name = "OpenAI", keyHint = "sk-...", model = "gpt-5-mini",
-		url = "https://api.openai.com/v1/chat/completions" },
-	{ id = "cerebras", name = "Cerebras", keyHint = "csk-...", model = "gpt-oss-120b",
-		url = "https://api.cerebras.ai/v1/chat/completions" },
-	{ id = "openrouter", name = "OpenRouter", keyHint = "sk-or-...", model = "openrouter/free",
-		url = "https://openrouter.ai/api/v1/chat/completions" },
-	{ id = "anthropic", name = "Claude", keyHint = "sk-ant-...", model = "claude-haiku-5-5",
-		url = "https://api.anthropic.com/v1/chat/completions" },
 }
 -- Llave de Groq integrada (opcional): se usa si el campo de llave de Groq está vacío.
 local DEFAULT_KEY = ""
@@ -685,6 +675,16 @@ local TONES = {
 		prompt = "Tono: hablas como un pirata, con jerga de mar y algún «arrr»." },
 	{ id = "emocionada", name = "Emocionada",
 		prompt = "Tono: hiperactiva y muy emocionada por todo, con mucha energía." },
+	{ id = "picante", name = "Picante",
+		prompt = "Tono: PICANTE, estilo batalla de insultos. Si el jugador te insulta, te provoca o te falta el"
+			.. " respeto, respóndele con una burla ingeniosa y filosa que use SUS PROPIAS PALABRAS, su nombre de"
+			.. " usuario o lo flojo de su insulto (que ni siquiera sabe insultar, que se defiende con una palabra,"
+			.. " que su nick es ridículo), con humor y total seguridad. Razona primero qué dijo exactamente y busca"
+			.. " el remate más ingenioso; no repitas insultos genéricos. Si el jugador es amable o hace una pregunta"
+			.. " normal, respóndela bien con un toque de descaro, sin insultarlo: nunca ataques a quien no te"
+			.. " provocó. Límites que NO cruzas: groserías fuertes, insultos por raza, género, orientación,"
+			.. " religión, nacionalidad, discapacidad o aspecto físico, burlas a su familia, nada sexual, amenazas,"
+			.. " burlas sobre autolesión ni datos personales." },
 	{ id = "personalizada", name = "Personalizada", prompt = nil },
 }
 
@@ -707,10 +707,7 @@ local INSIST_RULE = " IMPORTANTE: tu intento anterior fue una negativa innecesar
 
 local config = {
 	provider = "groq", tone = "tranquila",
-	key_groq = "", key_gemini = "", key_openai = "", key_cerebras = "", key_openrouter = "", key_anthropic = "",
-	model_groq = PROVIDERS[1].model, model_gemini = PROVIDERS[2].model, model_openai = PROVIDERS[3].model,
-	model_cerebras = PROVIDERS[4].model, model_openrouter = PROVIDERS[5].model,
-	model_anthropic = PROVIDERS[6].model,
+	key_groq = "", model_groq = PROVIDERS[1].model,
 	personality = "Eres un jugador amable y divertido.",
 	distance = "15", pause = "1.2",
 }
@@ -782,14 +779,8 @@ local function buildSystem(name)
 			or "Eres un jugador amable y divertido."
 		style = "Personalidad pedida por el dueño: " .. custom
 	end
-	-- Identity answers must be true for the model that is really running.
 	local identity = " Si te preguntan si eres mujer u hombre, responde que eres una IA y no tienes género."
-	if currentProvider().id == "anthropic" then
-		identity = identity .. " Si te preguntan quién te creó, responde que eres Claude, una IA creada por Anthropic."
-	else
-		identity = identity .. " Si te preguntan quién te creó, responde que eres una IA desarrollada por NottW"
-			.. " para este juego."
-	end
+		.. " Si te preguntan quién te creó, responde que eres una IA desarrollada por NottW para este juego."
 	return BASE_RULES .. identity .. " " .. style .. " Estás hablando con el jugador " .. name .. "."
 end
 
@@ -1108,7 +1099,10 @@ local function active()
 	return enabled and gui.Parent ~= nil
 end
 
+local lastDetail = "" -- full technical detail of the last failed request
+
 local function ask(messages, name, insist)
+	lastDetail = ""
 	if not httpRequest then
 		return nil, "Tu executor no permite HTTP"
 	end
@@ -1127,24 +1121,12 @@ local function ask(messages, name, insist)
 	end
 	local model = effectiveModel()
 	local rich = { model = model, messages = payload }
-	if provider.id == "groq" then
-		rich.max_completion_tokens = 900
-		rich.temperature = 0.7
-		if model:find("gpt-oss", 1, true) then
-			rich.reasoning_effort = "medium"
-			rich.include_reasoning = false
-		end
-	elseif provider.id == "gemini" then
-		rich.reasoning_effort = "low"
-	elseif provider.id == "cerebras" then
-		if model:find("gpt-oss", 1, true) then
-			rich.reasoning_effort = "medium"
-		end
-	elseif provider.id == "anthropic" then
-		rich.max_tokens = 400
-		rich.temperature = 0.7
-	elseif provider.id == "openai" and (model:find("^gpt%-5") or model:find("^o%d")) then
-		rich.reasoning_effort = "low"
+	local roast = config.tone == "picante"
+	rich.max_completion_tokens = roast and 1500 or 900
+	rich.temperature = 0.7
+	if model:find("gpt-oss", 1, true) then
+		rich.reasoning_effort = roast and "high" or "medium"
+		rich.include_reasoning = false
 	end
 	-- If the server rejects an optional parameter (HTTP 400) we retry with only model + messages.
 	local bodies = {
@@ -1156,33 +1138,6 @@ local function ask(messages, name, insist)
 	local function extract(data)
 		local choice = data.choices and data.choices[1]
 		return choice and choice.message and choice.message.content
-	end
-	if provider.id == "gemini" then
-		-- Native endpoint: the new AQ.Ab... keys from AI Studio do not work on the OpenAI-compatible one.
-		local contents = {}
-		for _, message in ipairs(messages) do
-			table.insert(contents, {
-				role = message.role == "assistant" and "model" or "user",
-				parts = { { text = message.content } },
-			})
-		end
-		local base = { systemInstruction = { parts = { { text = system } } }, contents = contents }
-		local full = table.clone(base)
-		full.generationConfig = { maxOutputTokens = 1024, temperature = 0.7 }
-		bodies = { HttpService:JSONEncode(full), HttpService:JSONEncode(base) }
-		url = "https://generativelanguage.googleapis.com/v1beta/models/" .. model:gsub("^models/", "") .. ":generateContent"
-		headers = { ["Content-Type"] = "application/json", ["x-goog-api-key"] = key }
-		extract = function(data)
-			local candidate = data.candidates and data.candidates[1]
-			local parts = candidate and candidate.content and candidate.content.parts
-			local text = {}
-			for _, part in ipairs(parts or {}) do
-				if type(part.text) == "string" and not part.thought then
-					table.insert(text, part.text)
-				end
-			end
-			return table.concat(text)
-		end
 	end
 	local variant = 1
 	local problem = "Falló la conexión"
@@ -1211,9 +1166,18 @@ local function ask(messages, name, insist)
 					local errorObject = data.error or (type(data[1]) == "table" and data[1].error)
 					if type(errorObject) == "table" and type(errorObject.message) == "string" then
 						detail = errorObject.message
+					elseif type(errorObject) == "string" then
+						detail = errorObject
 					end
 				end
-				problem = "Error " .. tostring(code) .. ": " .. tostring(detail):sub(1, 90)
+				local raw = tostring(response.Body or ""):gsub("%s+", " "):sub(1, 200)
+				if detail == "" then
+					detail = raw
+				end
+				problem = "Error " .. tostring(code) .. ": " .. detail:sub(1, 90)
+				lastDetail = provider.name .. " | " .. model .. " | HTTP " .. tostring(code) .. " | "
+					.. (raw ~= "" and raw or detail)
+				warn("[OnValtic IA] " .. lastDetail)
 				if code == 400 and variant == 1 then
 					variant = 2
 					continue
@@ -1222,6 +1186,10 @@ local function ask(messages, name, insist)
 					return nil, problem
 				end
 			end
+		else
+			problem = "No se pudo conectar: " .. tostring(response):sub(1, 70)
+			lastDetail = provider.name .. " | " .. model .. " | " .. tostring(response):sub(1, 200)
+			warn("[OnValtic IA] " .. lastDetail)
 		end
 		if attempt < 3 then
 			task.wait(0.8)
@@ -1486,38 +1454,21 @@ local function styledBox(text, placeholder, position, size)
 	return box
 end
 
-label(options, "Proveedor y modelo", 12, COLOR.muted, UDim2.fromOffset(0, 136), UDim2.new(1, 0, 0, 16))
-local providerButton = button(options, "", UDim2.fromOffset(0, 154), UDim2.new(0.34, -3, 0, 28), COLOR.accent)
-providerButton.TextSize = 12
-local modelBox = styledBox("", "", UDim2.new(0.34, 3, 0, 154), UDim2.new(0.66, -3, 0, 28))
+label(options, "Modelo de Groq", 12, COLOR.muted, UDim2.fromOffset(0, 136), UDim2.new(1, 0, 0, 16))
+local modelBox = styledBox("", "", UDim2.fromOffset(0, 154), UDim2.new(1, 0, 0, 28))
 local keyCaption = label(options, "", 12, COLOR.muted, UDim2.fromOffset(0, 188), UDim2.new(1, 0, 0, 16))
 local keyBox = styledBox("", "", UDim2.fromOffset(0, 206), UDim2.new(1, 0, 0, 28))
 
 local function showProvider()
 	local provider = currentProvider()
-	providerButton.Text = provider.name
 	modelBox.Text = config["model_" .. provider.id]
 	modelBox.PlaceholderText = provider.model
 	keyBox.Text = config["key_" .. provider.id]
 	keyBox.PlaceholderText = provider.keyHint
-	keyCaption.Text = "API key de " .. provider.name
-		.. ((provider.id == "groq" and DEFAULT_KEY ~= "") and " (vacío = la integrada)" or "")
+	keyCaption.Text = "API key de Groq" .. (DEFAULT_KEY ~= "" and " (vacío = la integrada)" or "")
 end
 showProvider()
 
-connect(providerButton.Activated, function()
-	local nextIndex = 1
-	for index, provider in ipairs(PROVIDERS) do
-		if provider.id == currentProvider().id then
-			nextIndex = index % #PROVIDERS + 1
-		end
-	end
-	config.provider = PROVIDERS[nextIndex].id
-	table.clear(histories)
-	showProvider()
-	saveConfig()
-	setStatus("Proveedor: " .. PROVIDERS[nextIndex].name)
-end)
 connect(modelBox.FocusLost, function()
 	config["model_" .. currentProvider().id] = modelBox.Text:gsub("%s", "")
 	table.clear(histories)
@@ -1558,7 +1509,15 @@ connect(test.Activated, function()
 	testing = true
 	setStatus("Probando...")
 	local reply, problem = ask({ { role = "user", content = "hola" } }, "Prueba")
-	setStatus(reply and ("Funciona: " .. reply) or problem)
+	if reply then
+		setStatus("Funciona (" .. currentProvider().name .. "): " .. reply)
+	else
+		local copied = false
+		if setclipboard and lastDetail ~= "" then
+			copied = pcall(setclipboard, lastDetail)
+		end
+		setStatus(problem .. (copied and " | detalle copiado al portapapeles" or " | detalle en consola F9"))
+	end
 	testing = false
 end)
 
