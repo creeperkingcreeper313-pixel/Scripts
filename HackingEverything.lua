@@ -219,94 +219,41 @@ local function resample(img, N)
 	return out
 end
 
-local function medianCut(px, maxColors)
-	local function measure(box)
-		local best, axis = -1, 1
-		for c = 1, 3 do
-			local lo, hi = 255, 0
-			for _, i in box do lo = math.min(lo, px[i][c]); hi = math.max(hi, px[i][c]) end
-			if hi - lo > best then best, axis = hi - lo, c end
-		end
-		return best, axis
-	end
-	local all = {}
-	for i = 1, #px do all[i] = i end
-	local boxes = { all }
-	while #boxes < maxColors do
-		local pick, score, axis = nil, 0, 1
-		for k, box in boxes do
-			local range, ax = measure(box)
-			local sc = range * math.sqrt(#box)
-			if range > 12 and sc > score then pick, score, axis = k, sc, ax end
-		end
-		if not pick then break end
-		local box = boxes[pick]
-		table.sort(box, function(a, b) return px[a][axis] < px[b][axis] end)
-		-- cortar por el mayor salto conserva los detalles pequenos (ojos, contornos)
-		local cut, gap = #box // 2, -1
-		for k = 1, #box - 1 do
-			local d = px[box[k + 1]][axis] - px[box[k]][axis]
-			if d > gap then cut, gap = k, d end
-		end
-		if gap < 24 then cut = #box // 2 end
-		local a, b = {}, {}
-		for k, i in box do
-			if k <= cut then a[#a + 1] = i else b[#b + 1] = i end
-		end
-		boxes[pick] = a
-		boxes[#boxes + 1] = b
-	end
-	local result = {}
-	for _, box in boxes do
-		local r, g, b = 0, 0, 0
-		for _, i in box do r += px[i][1]; g += px[i][2]; b += px[i][3] end
-		result[#result + 1] = { rgb = { r / #box, g / #box, b / #box }, idx = box }
-	end
-	table.sort(result, function(a, b) return #a.idx > #b.idx end)
-	return result
+local function dist(a, b)
+	local dr, dg, db = a[1] - b[1], a[2] - b[2], a[3] - b[3]
+	return 2 * dr * dr + 4 * dg * dg + 3 * db * db
 end
 
--- Trazos horizontales por color, del mas abundante al menos; el blanco no se pinta.
-local function makePlan(px, N, maxColors, mono)
-	local groups = {}
-	if mono then
-		local dark = {}
-		for i, q in px do
-			if 0.3 * q[1] + 0.59 * q[2] + 0.11 * q[3] < 128 then dark[#dark + 1] = i end
+-- Devuelve trazos {x0, x1, y, color}. El blanco del lienzo no se pinta.
+local function makePlan(px, N, palette, byColor)
+	local cell, count = {}, {}
+	for i, q in px do
+		local best, d = 0, dist(q, { 255, 255, 255 })
+		for k, c in palette do
+			local e = dist(q, c)
+			if e < d then best, d = k, e end
 		end
-		groups[1] = { rgb = { 0, 0, 0 }, idx = dark }
-	else
-		for _, g in medianCut(px, maxColors) do
-			if math.min(g.rgb[1], g.rgb[2], g.rgb[3]) < 238 then groups[#groups + 1] = g end
+		cell[i] = best
+		if best > 0 then count[best] = (count[best] or 0) + 1 end
+	end
+	local plan = {}
+	for y = 0, N - 1 do
+		local x = 0
+		while x < N do
+			local k, e = cell[y * N + x + 1], x
+			while e + 1 < N and cell[y * N + e + 2] == k do e += 1 end
+			if k > 0 then plan[#plan + 1] = { x, e, y, k } end
+			x = e + 1
 		end
 	end
-	local order = {}
-	for k, g in groups do
-		for _, i in g.idx do order[i] = k end
+	if byColor then
+		table.sort(plan, function(a, b)
+			if a[4] ~= b[4] then return count[a[4]] > count[b[4]] end
+			if a[3] ~= b[3] then return a[3] < b[3] end
+			return a[1] < b[1]
+		end)
 	end
-	local plan, total = {}, 0
-	for k, g in groups do
-		local runs = {}
-		for y = 0, N - 1 do
-			local x = 0
-			while x < N do
-				if order[y * N + x + 1] == k then
-					local last, e = x, x + 1
-					while e < N and (order[y * N + e + 1] or 0) >= k do
-						if order[y * N + e + 1] == k then last = e end
-						e += 1
-					end
-					runs[#runs + 1] = { x, last, y }
-					x = e
-				else
-					x += 1
-				end
-			end
-		end
-		total += #runs
-		plan[k] = { rgb = g.rgb, runs = runs }
-	end
-	return plan, total
+	return plan
 end
 --#ENDCORE
 
@@ -421,24 +368,32 @@ local status
 local function say(text) status.Text = text end
 
 local source
-local settings = { res = 64, colors = 16, delay = 1, mono = false }
-local preview, plan, strokes
+local settings = { res = 48, delay = 2, mono = false, byColor = false }
+local palette = {} -- { rgb = {r,g,b}, pos = Vector2 }
+local preview, plan
+
+local function colorsInUse()
+	if settings.mono then return { { 0, 0, 0 } } end
+	local out = {}
+	for k, p in palette do out[k] = p.rgb end
+	return out
+end
 
 local function rebuild()
 	if not source then return end
-	local N = settings.res
-	plan, strokes = makePlan(resample(source, N), N, settings.colors, settings.mono)
 	preview:ClearAllChildren()
+	plan = nil
+	local colors = colorsInUse()
+	if #colors == 0 then return say("Imagen cargada. Ahora pulsa 'Elegir colores'.") end
+	local N = settings.res
+	plan = makePlan(resample(source, N), N, colors, settings.byColor)
 	local s = 128 / N
-	local events = 0
-	for _, layer in plan do
-		for _, r in layer.runs do
-			new("Frame", { BorderSizePixel = 0, BackgroundColor3 = Color3.fromRGB(layer.rgb[1], layer.rgb[2], layer.rgb[3]),
-				Position = UDim2.fromOffset(r[1] * s, r[3] * s), Size = UDim2.fromOffset((r[2] - r[1] + 1) * s, math.ceil(s)) }, preview)
-			events += 4
-		end
+	for _, r in plan do
+		local c = colors[r[4]]
+		new("Frame", { BorderSizePixel = 0, BackgroundColor3 = Color3.fromRGB(c[1], c[2], c[3]),
+			Position = UDim2.fromOffset(r[1] * s, r[3] * s), Size = UDim2.fromOffset((r[2] - r[1] + 1) * s, math.ceil(s)) }, preview)
 	end
-	say(("Imagen lista: %d trazos, %d colores, ~%d s"):format(strokes, #plan, events * settings.delay // 60 + #plan))
+	say(("v2 · %d trazos, %d colores"):format(#plan, #colors))
 end
 
 local busy = false
@@ -469,7 +424,7 @@ end)
 rowIndex += 1
 local holder = new("Frame", { Size = UDim2.new(1, -8, 0, 132), BackgroundTransparency = 1, LayoutOrder = rowIndex }, list)
 preview = new("Frame", { Size = UDim2.fromOffset(128, 128), Position = UDim2.new(0.5, -64, 0, 2), BackgroundColor3 = white, ClipsDescendants = true }, holder)
-status = row("TextLabel", "Carga una imagen y calibra", 44)
+status = row("TextLabel", "v2 · Carga una imagen", 44)
 status.BackgroundColor3 = Color3.fromRGB(40, 42, 54)
 
 local function cycle(button, label, key, values)
@@ -478,9 +433,13 @@ local function cycle(button, label, key, values)
 	button.Text = label .. ": " .. tostring(settings[key])
 	if not busy then rebuild() end
 end
-row("TextButton", "Resolución: 64", nil, function(b) cycle(b, "Resolución", "res", { 32, 48, 64, 96 }) end)
-row("TextButton", "Colores: 16", nil, function(b) cycle(b, "Colores", "colors", { 4, 8, 16, 32 }) end)
-row("TextButton", "Frames por evento: 1", nil, function(b) cycle(b, "Frames por evento", "delay", { 1, 2, 3, 5 }) end)
+row("TextButton", "Resolución: 48", nil, function(b) cycle(b, "Resolución", "res", { 32, 48, 64 }) end)
+row("TextButton", "Frames por evento: 2", nil, function(b) cycle(b, "Frames por evento", "delay", { 1, 2, 3, 5 }) end)
+row("TextButton", "Orden: fila por fila", nil, function(b)
+	settings.byColor = not settings.byColor
+	b.Text = "Orden: " .. (settings.byColor and "por color (rápido)" or "fila por fila")
+	if not busy then rebuild() end
+end)
 row("TextButton", "Solo negro: NO", nil, function(b)
 	settings.mono = not settings.mono
 	b.Text = "Solo negro: " .. (settings.mono and "SI" or "NO")
@@ -491,11 +450,13 @@ end)
 local vim
 pcall(function() vim = game:GetService("VirtualInputManager") end)
 local method, map, held, cancel = nil, nil, nil, false
+local touchId = 0
 
 local function send(kind, phase, x, y)
 	x, y = math.round(x), math.round(y)
 	if kind == "touch" then
-		vim:SendTouchEvent(7, phase, x, y) -- 0 inicio, 1 mover, 2 fin
+		if phase == 0 then touchId += 1 end
+		vim:SendTouchEvent(touchId, phase, x, y) -- 0 inicio, 1 mover, 2 fin
 	elseif phase == 1 then
 		vim:SendMouseMoveEvent(x, y, game)
 	else
@@ -528,18 +489,20 @@ local function probe()
 	assert(vim, "tu executor no da acceso a VirtualInputManager")
 	local g, o = overlay("Probando input, no toques la pantalla...")
 	local got
+	local ended
 	local c = o.InputBegan:Connect(function(i) if isPress(i) then got = Vector2.new(i.Position.X, i.Position.Y) end end)
+	local c2 = o.InputEnded:Connect(function(i) if isPress(i) then ended = true end end)
 	wait(10)
 	local vp = workspace.CurrentCamera.ViewportSize
 	for _, kind in { "touch", "mouse" } do
-		local sent = { Vector2.new(vp.X * 0.3, vp.Y * 0.4), Vector2.new(vp.X * 0.7, vp.Y * 0.6) }
+		local sent = { Vector2.new(vp.X * 0.2, vp.Y * 0.4), Vector2.new(vp.X * 0.36, vp.Y * 0.56) }
 		local read = {}
 		for k, p in sent do
-			got = nil
+			got, ended = nil, false
 			if pcall(send, kind, 0, p.X, p.Y) then
 				wait(4); pcall(send, kind, 2, p.X, p.Y); wait(10)
 			end
-			read[k] = got
+			read[k] = ended and got or nil
 		end
 		if read[1] and read[2] then
 			local rx = (read[2].X - read[1].X) / (sent[2].X - sent[1].X)
@@ -553,7 +516,7 @@ local function probe()
 			end
 		end
 	end
-	c:Disconnect(); g:Destroy()
+	c:Disconnect(); c2:Disconnect(); g:Destroy()
 	assert(method, "el juego no recibe input simulado en este executor")
 end
 
@@ -572,27 +535,61 @@ local function capture(text)
 end
 
 local calib
-row("TextButton", "Calibrar (6 toques)", nil, function()
+row("TextButton", "Calibrar lienzo (2 toques)", nil, function()
 	guarded(function()
-		main.Visible, float.Visible = false, false
+		main.Visible = false
 		local ok, err = pcall(function()
-			method = nil
+			method, calib = nil, nil
 			probe()
-			local c = {}
-			c.tl = capture("1/6: esquina SUPERIOR IZQUIERDA del lienzo")
-			c.br = capture("2/6: esquina INFERIOR DERECHA del lienzo")
-			c.wheel = capture("3/6: CENTRO de la rueda de color")
-			c.red = capture("4/6: el ROJO en la parte de arriba del anillo")
-			c.sqTL = capture("5/6: esquina superior izquierda del CUADRADO de color")
-			c.sqBR = capture("6/6: esquina inferior derecha del CUADRADO de color")
-			assert(c.br.X - c.tl.X > 50 and c.br.Y - c.tl.Y > 50, "lienzo mal marcado")
-			assert((c.red - c.wheel).Magnitude > 20, "anillo mal marcado")
-			assert(c.sqBR.X > c.sqTL.X and c.sqBR.Y > c.sqTL.Y, "cuadrado mal marcado")
-			calib = c
+			local tl = capture("1/2: esquina SUPERIOR IZQUIERDA del lienzo")
+			local br = capture("2/2: esquina INFERIOR DERECHA del lienzo")
+			assert(br.X - tl.X > 50 and br.Y - tl.Y > 50, "lienzo mal marcado")
+			calib = { tl = tl, br = br }
 		end)
 		main.Visible = true
 		assert(ok, err)
-		say("Calibrado con " .. method .. ". Prueba el trazo.")
+		say("Lienzo listo (" .. method .. ")")
+	end)
+end)
+
+-- Lee el color real del botón de la paleta que está bajo el dedo.
+local function colorAt(p)
+	for _, o in LocalPlayer.PlayerGui:GetGuiObjectsAtPosition(p.X, p.Y) do
+		if (o:IsA("ImageLabel") or o:IsA("ImageButton")) and o.Image ~= "" and o.BackgroundTransparency >= 0.5 and o.ImageTransparency < 0.5 then
+			return o.ImageColor3
+		elseif o.BackgroundTransparency < 0.5 then
+			return o.BackgroundColor3
+		end
+	end
+	return nil
+end
+
+row("TextButton", "Elegir colores", nil, function()
+	guarded(function()
+		assert(map, "calibra el lienzo primero")
+		main.Visible = false
+		local g, o = overlay("Toca cada color de la paleta. Al terminar: LISTO")
+		local label = o:FindFirstChildOfClass("TextLabel")
+		local done = false
+		local ready = new("TextButton", { Size = UDim2.fromOffset(90, 40), Position = UDim2.new(1, -96, 1, -90), Text = "LISTO", TextSize = 18,
+			Font = Enum.Font.GothamBold, BackgroundColor3 = accent, TextColor3 = white }, o)
+		ready.Activated:Connect(function() done = true end)
+		local picked = {}
+		o.InputBegan:Connect(function(i)
+			if not isPress(i) or i.Position.Y >= ready.AbsolutePosition.Y then return end
+			local p = Vector2.new(i.Position.X, i.Position.Y)
+			local c = colorAt(p)
+			if not c then label.Text = "Ahí no pude leer un color"; return end
+			picked[#picked + 1] = { rgb = { c.R * 255, c.G * 255, c.B * 255 }, pos = map(p) }
+			label.BackgroundColor3 = c
+			label.TextStrokeTransparency = 0
+			label.Text = "Color " .. #picked .. " leído (debe verse igual). Sigue o LISTO"
+		end)
+		while not done and alive do RunService.RenderStepped:Wait() end
+		g:Destroy()
+		main.Visible = true
+		if #picked > 0 then palette = picked end
+		rebuild()
 	end)
 end)
 
@@ -609,18 +606,6 @@ local function stroke(a, b)
 	local steps = math.max(1, math.ceil((b - a).Magnitude / 60))
 	for i = 1, steps do move(a:Lerp(b, i / steps)); wait(settings.delay) end
 	release(); wait(settings.delay)
-end
-
-local function pickColor(rgb)
-	local h, s, v = Color3.fromRGB(rgb[1], rgb[2], rgb[3]):ToHSV()
-	if s > 0.03 and v > 0.03 then
-		local radius, angle = (calib.red - calib.wheel).Magnitude, h * 2 * math.pi
-		tap(calib.wheel + Vector2.new(math.sin(angle), -math.cos(angle)) * radius)
-	end
-	local size = calib.sqBR - calib.sqTL
-	local fx, fy = math.clamp(1 - s, 0.01, 0.99), math.clamp(1 - v, 0.01, 0.99)
-	tap(calib.sqTL + Vector2.new(size.X * fx, size.Y * fy))
-	wait(6)
 end
 
 local function canvasPoint(x, y)
@@ -651,21 +636,20 @@ end)
 
 row("TextButton", "DIBUJAR", 40, function()
 	guarded(function()
-		assert(plan, "carga una imagen primero")
-		local drawn = 0
+		assert(plan, "faltan la imagen o los colores")
+		local drawn, current = 0, nil
 		session(function()
-			for _, layer in plan do
+			for _, r in plan do
 				if cancel then break end
-				if not settings.mono then pickColor(layer.rgb) end
-				for _, r in layer.runs do
-					if cancel then break end
-					local a, b = canvasPoint(r[1], r[3]), canvasPoint(r[2], r[3])
-					stroke(a, b)
-					drawn += 1
+				if not settings.mono and r[4] ~= current then
+					current = r[4]
+					tap(palette[current].pos)
 				end
+				stroke(canvasPoint(r[1], r[3]), canvasPoint(r[2], r[3]))
+				drawn += 1
 			end
 		end)
-		say((cancel and "Detenido: %d/%d trazos" or "Enviado: %d/%d trazos"):format(drawn, strokes))
+		say((cancel and "Detenido: %d/%d trazos" or "Enviado: %d/%d trazos"):format(drawn, #plan))
 	end)
 end)
 
