@@ -188,9 +188,9 @@ local bannerX = make("TextButton", { Size = UDim2.fromOffset(28, 28), Position =
 draggable(banner, banner)
 draggable(bannerText, banner)
 
-local main = make("Frame", { Size = UDim2.fromOffset(250, 250), Position = UDim2.new(0, 70, 0.18, 0), BackgroundColor3 = DARK, Active = true }, nil, 16)
+local main = make("Frame", { Size = UDim2.fromOffset(260, 330), Position = UDim2.new(0, 70, 0.08, 0), Visible = false, BackgroundColor3 = DARK, Active = true }, nil, 16)
 outline(main, PURPLE)
-local title = make("TextLabel", { Size = UDim2.new(1, 0, 0, 40), Text = "✦ HACKING EVERYTHING IA ✦", Active = true }, main, 16)
+local title = make("TextLabel", { Size = UDim2.new(1, 0, 0, 40), Text = "✦ HACKING EVERYTHING ✦", Active = true }, main, 16)
 gradient(title, PURPLE, BLUE)
 draggable(title, main)
 local close = make("TextButton", { Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, -30, 0, -8), Text = "—", BackgroundColor3 = Color3.fromRGB(230, 60, 90) }, main, 13)
@@ -207,8 +207,34 @@ keyBox.TextWrapped, keyBox.ClipsDescendants = false, true
 local levelBtn = item("TextButton", 84, 30, "🧠 Inteligencia: Alta")
 local tapBtn = item("TextButton", 120, 30, "⚡ Auto marcar: SI")
 local bannerBtn = item("TextButton", 156, 30, "💬 Cartel de respuesta: SI")
-local status = item("TextLabel", 192, 50, "Esperando una pregunta...")
-status.TextSize, status.TextColor3 = 12, Color3.fromRGB(170, 220, 255)
+local jumpBtn = item("TextButton", 192, 30, "🦘 InfiniteJump: NO")
+local diagBtn = item("TextButton", 228, 30, "📋 Copiar diagnóstico")
+local status = item("TextLabel", 264, 58, "Buscando una pregunta...")
+status.TextSize, status.TextColor3 = 15, Color3.fromRGB(150, 255, 190)
+
+local infiniteJump, unlocked = false, false
+jumpBtn.Activated:Connect(function()
+	infiniteJump = not infiniteJump
+	jumpBtn.Text = "🦘 InfiniteJump: " .. (infiniteJump and "SI" or "NO")
+end)
+table.insert(connections, UIS.JumpRequest:Connect(function()
+	local hum = infiniteJump and LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if hum and hum.Health > 0 then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+end))
+
+local gate = make("Frame", { Size = UDim2.fromOffset(250, 130), Position = UDim2.new(0.5, -125, 0.3, 0), BackgroundColor3 = DARK }, nil, 16)
+outline(gate, PURPLE)
+make("TextLabel", { Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1, Text = "✦ HACKING EVERYTHING ✦" }, gate)
+local passBox = make("TextBox", { Size = UDim2.new(1, -20, 0, 34), Position = UDim2.fromOffset(10, 42), Text = "", PlaceholderText = "Contraseña", BackgroundColor3 = Color3.fromRGB(40, 40, 64) }, gate)
+local enter = make("TextButton", { Size = UDim2.new(1, -20, 0, 34), Position = UDim2.fromOffset(10, 86), Text = "Entrar", BackgroundColor3 = PURPLE }, gate)
+enter.Activated:Connect(function()
+	if passBox.Text ~= "1234" then
+		passBox.Text, passBox.PlaceholderText = "", "Contraseña incorrecta"
+		return
+	end
+	unlocked, main.Visible = true, true
+	gate:Destroy()
+end)
 
 local function setBanner(on)
 	showBanner = on
@@ -255,127 +281,170 @@ local function answerLike(t)
 	return false
 end
 
--- Respuestas = grupo de botones hermanos abajo. Pregunta = textos con "?" en la zona central.
-local function scan()
+local function visibleTexts()
 	local view = workspace.CurrentCamera.ViewportSize
-	local texts, groups, taken = {}, {}, {}
+	local texts = {}
 	for _, o in PlayerGui:GetDescendants() do
 		if (o:IsA("TextLabel") or o:IsA("TextButton")) and o:FindFirstAncestorOfClass("ScreenGui")
 			and not o:FindFirstAncestorOfClass("BillboardGui") and shown(o) then
 			local text = clean(o.Text)
 			local x = (o.AbsolutePosition.X + o.AbsoluteSize.X / 2) / view.X
 			local y = (o.AbsolutePosition.Y + o.AbsoluteSize.Y / 2) / view.Y
-			if text ~= "" and x > 0.1 and x < 0.88 and not text:match("^%d+:%d%d$") then
-				local button = o:IsA("GuiButton") and o or o:FindFirstAncestorWhichIsA("GuiButton")
-				if button and y > 0.65 and answerLike(text) then
-					local g = groups[button.Parent] or {}
-					groups[button.Parent] = g
-					table.insert(g, { text = text, button = button, x = x })
-					taken[o] = true
-				end
+			if text ~= "" and x > 0 and x < 1 and y < 1 and not text:match("^%d+:%d%d$") then
 				table.insert(texts, { o = o, text = text, x = x, y = y })
 			end
 		end
 	end
-	local options = {}
-	for _, g in groups do if #g > #options then options = g end end
-	table.sort(options, function(a, b) return a.x < b.x end)
 	table.sort(texts, function(a, b) return a.y < b.y end)
-	local question, context = {}, {}
+	return texts
+end
+
+local function scan()
+	local question, context, rows, done = {}, {}, {}, false
+	local texts = visibleTexts()
 	for _, t in texts do
-		if not taken[t.o] then
+		if t.text:find("Correcto") or t.text:find("orrecto!") then done = true end
+		if t.y > 0.6 and t.x > 0.15 and t.x < 0.85 and answerLike(t.text) and not t.text:find("?", 1, true) and not t.text:find("!", 1, true) then
+			local row = rows[#rows]
+			if not row or t.y - row.y > 0.04 then row = { y = t.y }; table.insert(rows, row) end
+			local repeated = false
+			for _, other in ipairs(row) do repeated = repeated or math.abs(other.x - t.x) < 0.03 end
+			if not repeated then table.insert(row, t) end
+		end
+	end
+	local options = {}
+	for _, row in rows do if #row > #options then options = row end end
+	options.y = nil
+	table.sort(options, function(a, b) return a.x < b.x end)
+	local used = {}
+	for _, o in options do used[o.o] = true end
+	for _, t in texts do
+		if not used[t.o] and t.x > 0.1 and t.x < 0.88 then
 			if t.text:find("?", 1, true) or t.text:find("¿", 1, true) then table.insert(question, t.text) end
 			if #context < 30 then table.insert(context, string.format("[%d,%d] %s", t.x * 100, t.y * 100, t.text)) end
 		end
 	end
-	return question, options, table.concat(context, "\n")
+	return question, options, table.concat(context, "\n"), done
 end
 
-local function press(button)
-	if not button:IsA("GuiButton") then return false end
-	if firesignal and getconnections then
-		for _, name in { "Activated", "MouseButton1Click", "MouseButton1Down" } do
-			if #getconnections(button[name]) > 0 then firesignal(button[name]); return true end
-		end
+local function buttonFor(o)
+	if o:IsA("GuiButton") then return o end
+	local up = o:FindFirstAncestorWhichIsA("GuiButton")
+	if up then return up end
+	local c = o.AbsolutePosition + o.AbsoluteSize / 2
+	for _, g in PlayerGui:GetGuiObjectsAtPosition(c.X, c.Y) do
+		if g:IsA("GuiButton") then return g end
 	end
-	local vim = game:GetService("VirtualInputManager")
-	local p = button.AbsolutePosition + button.AbsoluteSize / 2 + GuiService:GetGuiInset()
-	vim:SendTouchEvent(91, 0, p.X, p.Y)
-	task.wait(0.05)
-	vim:SendTouchEvent(91, 2, p.X, p.Y)
-	return true
+	return nil
 end
+
+-- Cada intento usa un método distinto; corre aparte para no trabar el bot.
+local function press(label, attempt)
+	task.spawn(function()
+		local button = buttonFor(label)
+		if attempt == 1 and button and firesignal and getconnections then
+			for _, name in { "Activated", "MouseButton1Click", "MouseButton1Down", "InputBegan" } do
+				if name ~= "InputBegan" and #getconnections(button[name]) > 0 then firesignal(button[name]); return end
+			end
+		end
+		local vim = game:GetService("VirtualInputManager")
+		local target = button or label
+		local p = target.AbsolutePosition + target.AbsoluteSize / 2
+		if attempt < 4 then p = p + GuiService:GetGuiInset() end
+		if attempt == 3 then
+			vim:SendMouseButtonEvent(p.X, p.Y, 0, true, game, 1)
+			task.wait(0.05)
+			vim:SendMouseButtonEvent(p.X, p.Y, 0, false, game, 1)
+		else
+			vim:SendTouchEvent(90 + attempt, 0, p.X, p.Y)
+			task.wait(0.05)
+			vim:SendTouchEvent(90 + attempt, 2, p.X, p.Y)
+		end
+	end)
+end
+
+diagBtn.Activated:Connect(function()
+	local lines = {}
+	for _, t in visibleTexts() do
+		table.insert(lines, string.format("%s %s>%s [%.2f,%.2f] %s", t.o.ClassName, t.o.Parent.Name, t.o.Name, t.x, t.y, t.text))
+	end
+	local ok = pcall(setclipboard, table.concat(lines, "\n"))
+	status.Text = ok and ("Copiado: " .. #lines .. " textos. Pégalo en el chat.") or "Tu executor no permite copiar"
+end)
 
 local mark
 local function unmark()
 	if mark then mark:Destroy(); mark = nil end
 end
 
-local current, seen, answer, pressed, busy, cache = nil, 0, nil, false, false, {}
+local current, seen, answer, attempts, lastTry, cache, pending = nil, 0, nil, 0, 0, {}, {}
 local function reset()
-	current, seen, answer, pressed = nil, 0, nil, false
+	current, seen, answer, attempts, lastTry = nil, 0, nil, 0, 0
 	banner.Visible = false
 	unmark()
 end
 
 local function step()
-	local question, options, context = scan()
-	if #question == 0 or #options < 2 then return reset() end
+	local question, options, context, done = scan()
+	if #question == 0 then
+		reset()
+		status.Text = "🔎 Buscando una pregunta..."
+		return
+	end
+	if #options < 2 then
+		reset()
+		status.Text = "Veo la pregunta pero no las respuestas"
+		return
+	end
 	local values = {}
 	for i, o in options do values[i] = o.text end
-	local key = table.concat(question, " ") .. "|" .. table.concat(values, " ")
-	if key ~= current then
+	local asked = table.concat(question, " ") .. "|" .. table.concat(values, " ")
+	if asked ~= current then
 		reset()
-		current = key
+		current = asked
 	end
 	seen += 1
-	if answer == nil and not busy and seen >= 2 then
+	if seen < 2 then return end
+	if answer == nil then
 		for _, q in question do answer = answer or localPick(q, values) end
-		if answer then
-			status.Text = "⚡ Cuenta directa (instantánea)"
-		else
-			busy = true
-			local asked, cfg = key, LEVELS[level]
-			status.Text = "🧠 Pensando... (" .. cfg.name .. ")"
+		answer = answer or cache[asked]
+	end
+	if answer == nil then
+		if not pending[asked] then
+			pending[asked] = true
+			local cfg = LEVELS[level]
 			local full = context .. "\nPREGUNTA: " .. table.concat(question, " ")
+			status.Text = "🧠 Pensando... (" .. cfg.name .. ")"
 			task.spawn(function()
-				local cacheKey = full .. "|" .. table.concat(values, " ")
-				local ok, result = true, cache[cacheKey]
-				local started = os.clock()
-				if not result then
-					ok, result = pcall(askAI, full, values, cfg)
-					-- si el modelo grande falla (límite de uso), probar el rápido
-					if not ok then ok, result = pcall(askAI, full, values, LEVELS[1]) end
-				end
-				busy = false
-				if ok then cache[cacheKey] = result end
-				if alive and current == asked then
-					if ok then
-						answer = result
-						status.Text = string.format("✅ IA respondió en %.1f s", os.clock() - started)
-					else
-						answer = false
-						status.Text = "❌ " .. tostring(result)
-					end
+				local ok, result = pcall(askAI, full, values, cfg)
+				if not ok then ok, result = pcall(askAI, full, values, LEVELS[1]) end
+				if ok then
+					cache[asked], pending[asked] = result, nil
+				else
+					status.Text = "❌ " .. tostring(result)
+					task.wait(4)
+					pending[asked] = nil
 				end
 			end)
 		end
+		return
 	end
-	if not answer then return end
 	local o = options[answer]
 	if not o then return end
 	bannerText.Text, banner.Visible = "Pon: " .. o.text, showBanner
-	if not mark or mark.Parent ~= o.button then
+	status.Text = question[1] .. "\n✅ " .. o.text
+	local target = buttonFor(o.o) or o.o
+	if not mark or mark.Parent ~= target then
 		unmark()
 		mark = Instance.new("UIStroke")
 		mark.Color, mark.Thickness = Color3.fromRGB(255, 40, 40), 5
 		mark.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		mark.Parent = o.button
+		mark.Parent = target
 	end
-	if autoTap and not pressed then
-		pressed = true
-		local ok, done = pcall(press, o.button)
-		if not (ok and done) then status.Text = "No pude marcar solo, toca " .. o.text end
+	if autoTap and not done and attempts < 4 and os.clock() - lastTry > 0.4 then
+		attempts += 1
+		lastTry = os.clock()
+		press(o.o, attempts)
 	end
 end
 
@@ -389,8 +458,9 @@ end
 
 task.spawn(function()
 	while alive do
-		local ok, err = pcall(step)
+		local ok, err = true, nil
+		if unlocked then ok, err = pcall(step) end
 		if not ok then status.Text = "Error: " .. tostring(err) end
-		task.wait(0.1)
+		task.wait(0.05)
 	end
 end)
