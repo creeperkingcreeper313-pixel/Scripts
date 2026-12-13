@@ -1,11 +1,16 @@
 --!nocheck
 local URL = "https://api.groq.com/openai/v1/chat/completions"
-local MODEL = "openai/gpt-oss-20b"
+local LEVELS = {
+	{ name = "Rápida", model = "openai/gpt-oss-20b", effort = "low" },
+	{ name = "Alta", model = "openai/gpt-oss-120b", effort = "medium" },
+	{ name = "Máxima", model = "openai/gpt-oss-120b", effort = "high" },
+}
 local KEY_FILE = "he_groq_key.txt"
 
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local GuiService = game:GetService("GuiService")
+local UIS = game:GetService("UserInputService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local env = getgenv and getgenv() or _G
@@ -68,34 +73,58 @@ local function solve(expr)
 	return v
 end
 
-local function format(n)
-	if n == math.floor(n) then return string.format("%d", n) end
-	return (string.format("%.4f", n):gsub("0+$", ""))
+local FRACTIONS = { ["½"]=1/2, ["⅓"]=1/3, ["⅔"]=2/3, ["¼"]=1/4, ["¾"]=3/4, ["⅕"]=1/5, ["⅖"]=2/5, ["⅗"]=3/5, ["⅘"]=4/5,
+	["⅙"]=1/6, ["⅚"]=5/6, ["⅛"]=1/8, ["⅜"]=3/8, ["⅝"]=5/8, ["⅞"]=7/8 }
+
+local function valueOf(text)
+	if FRACTIONS[text] then return FRACTIONS[text] end
+	local pct = text:match("^(%-?[%d%.]+)%s*%%$")
+	if pct then return tonumber(pct) and tonumber(pct) / 100 end
+	return solve(text)
 end
 
-local alive, apiKey, autoTap, useAI = true, "", false, true
+-- Cuentas puras (incluye "20% = ???"): respuesta instantánea si exactamente una opción coincide.
+local function localPick(question, options)
+	local lhs = question:match("^%s*([^=]-)%s*=%s*%?+")
+	local target = lhs and valueOf(lhs)
+	if not target then return nil end
+	local found
+	for i, o in options do
+		local v = valueOf(o)
+		if v and math.abs(v - target) < 1e-6 then
+			if found then return nil end
+			found = i
+		end
+	end
+	return found
+end
+
+local alive, apiKey, autoTap, showBanner, level = true, "", true, true, 2
 pcall(function() if isfile(KEY_FILE) then apiKey = readfile(KEY_FILE) end end)
 
-local function askAI(question, options)
+local function askAI(context, options, cfg)
 	local http = request or http_request or (syn and syn.request)
 	assert(http, "tu executor no tiene request()")
 	assert(apiKey ~= "", "falta la API key")
+	local list = {}
+	for i, o in options do list[i] = i .. ") " .. o end
 	local res = http({
 		Url = URL, Method = "POST",
 		Headers = { ["Content-Type"] = "application/json", Authorization = "Bearer " .. apiKey },
 		Body = HttpService:JSONEncode({
-			model = MODEL, temperature = 0, reasoning_effort = "low", max_completion_tokens = 500,
+			model = cfg.model, temperature = 0, reasoning_effort = cfg.effort, max_completion_tokens = 4000,
 			messages = {
-				{ role = "system", content = "Resuelve el problema. Responde SOLO con el número final." },
-				{ role = "user", content = question .. "\nOpciones: " .. table.concat(options, ", ") },
+				{ role = "system", content = "Eres experto en matemáticas. Recibes los textos leídos de la pantalla de un juego, con su posición (x,y en %). Los números sueltos suelen ser medidas de la figura dibujada; usa la pista si la hay. Razona y verifica. Responde SOLO con el número de la opción correcta." },
+				{ role = "user", content = "PANTALLA:\n" .. context .. "\nOPCIONES:\n" .. table.concat(list, "\n") },
 			},
 		}),
 	})
 	assert(res.StatusCode == 200, "Groq HTTP " .. tostring(res.StatusCode))
 	local text = HttpService:JSONDecode(res.Body).choices[1].message.content
 	local last
-	for num in clean(text):gmatch("%-?%d+%.?%d*") do last = tonumber(num) end
-	return assert(last, "la IA no devolvió un número")
+	for num in tostring(text):gmatch("%d+") do last = tonumber(num) end
+	assert(last and options[last], "la IA no eligió una opción válida")
+	return last
 end
 
 local parent
@@ -104,53 +133,110 @@ parent = parent or game:GetService("CoreGui")
 local screen = Instance.new("ScreenGui")
 screen.Name, screen.ResetOnSpawn, screen.DisplayOrder = "HE_Math", false, 999
 screen.Parent = parent
+local connections = {}
 
-local function make(class, props, to)
+local WHITE, DARK, PURPLE, BLUE = Color3.new(1, 1, 1), Color3.fromRGB(18, 18, 30), Color3.fromRGB(140, 70, 255), Color3.fromRGB(40, 140, 255)
+local function make(class, props, to, radius)
 	local o = Instance.new(class)
-	o.BorderSizePixel = 0
-	o.BackgroundColor3 = Color3.fromRGB(60, 120, 255)
+	o.BorderSizePixel, o.BackgroundColor3 = 0, WHITE
 	if class:find("^Text") then
-		o.TextColor3, o.Font, o.TextSize, o.TextWrapped = Color3.new(1, 1, 1), Enum.Font.GothamBold, 14, true
+		o.TextColor3, o.Font, o.TextSize, o.TextWrapped = WHITE, Enum.Font.GothamBold, 14, true
 	end
 	for k, v in props do o[k] = v end
 	o.Parent = to or screen
 	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius or 10)
 	c.Parent = o
 	return o
 end
-
-local banner = make("TextLabel", { Size = UDim2.fromOffset(240, 36), Position = UDim2.new(0.5, -120, 0.3, 0), BackgroundColor3 = Color3.fromRGB(20, 140, 60), TextSize = 22, Visible = false })
-local main = make("Frame", { Size = UDim2.fromOffset(240, 210), Position = UDim2.new(0, 70, 0.3, 0), BackgroundColor3 = Color3.fromRGB(24, 26, 34), Active = true, Draggable = true })
-make("TextLabel", { Size = UDim2.new(1, -36, 0, 30), BackgroundTransparency = 1, Text = "Hacking Everything IA" }, main)
-local close = make("TextButton", { Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -32, 0, 3), Text = "X", BackgroundColor3 = Color3.fromRGB(220, 60, 70) }, main)
-local float = make("TextButton", { Size = UDim2.fromOffset(46, 46), Position = UDim2.new(0, 70, 0.3, 0), Text = "IA", Visible = false, Active = true, Draggable = true })
-local function item(class, y, text)
-	return make(class, { Size = UDim2.new(1, -16, 0, 32), Position = UDim2.fromOffset(8, y), Text = text }, main)
+local function gradient(o, a, b)
+	local g = Instance.new("UIGradient")
+	g.Color, g.Rotation = ColorSequence.new(a, b), 25
+	g.Parent = o
 end
-local keyBox = item("TextBox", 34, "")
-keyBox.PlaceholderText = apiKey ~= "" and "API key guardada ✔" or "Pega tu API key de Groq"
-keyBox.BackgroundColor3, keyBox.TextWrapped, keyBox.ClipsDescendants = Color3.fromRGB(50, 52, 66), false, true
-local modeBtn = item("TextButton", 70, "Modo: IA (Groq)")
-local tapBtn = item("TextButton", 106, "Auto marcar: NO")
-local status = item("TextLabel", 142, "Esperando una ecuación...")
-status.Size, status.BackgroundTransparency = UDim2.new(1, -16, 0, 60), 1
+local function outline(o, color)
+	local st = Instance.new("UIStroke")
+	st.Color, st.Thickness, st.ApplyStrokeMode = color, 2, Enum.ApplyStrokeMode.Border
+	st.Parent = o
+end
 
-close.Activated:Connect(function() main.Visible, float.Visible = false, true end)
-float.Activated:Connect(function() main.Visible, float.Visible = true, false end)
+local function draggable(handle, target)
+	local start, origin, moved
+	table.insert(connections, handle.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+			start, origin, moved = i.Position, target.Position, false
+		end
+	end))
+	table.insert(connections, UIS.InputChanged:Connect(function(i)
+		if start and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+			local d = i.Position - start
+			if d.Magnitude > 6 then moved = true end
+			target.Position = origin + UDim2.fromOffset(d.X, d.Y)
+		end
+	end))
+	table.insert(connections, UIS.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then start = nil end
+	end))
+	return function() return moved end
+end
+
+local banner = make("Frame", { Size = UDim2.fromOffset(220, 46), Position = UDim2.new(0.5, -110, 0.32, 0), Visible = false, Active = true }, nil, 14)
+gradient(banner, Color3.fromRGB(0, 190, 110), Color3.fromRGB(0, 110, 190))
+outline(banner, WHITE)
+local bannerText = make("TextLabel", { Size = UDim2.new(1, -44, 1, 0), Position = UDim2.fromOffset(8, 0), BackgroundTransparency = 1, TextSize = 22, TextScaled = true, Text = "" }, banner)
+local bannerX = make("TextButton", { Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -34, 0.5, -14), Text = "✕", BackgroundColor3 = DARK }, banner, 14)
+draggable(banner, banner)
+draggable(bannerText, banner)
+
+local main = make("Frame", { Size = UDim2.fromOffset(250, 250), Position = UDim2.new(0, 70, 0.18, 0), BackgroundColor3 = DARK, Active = true }, nil, 16)
+outline(main, PURPLE)
+local title = make("TextLabel", { Size = UDim2.new(1, 0, 0, 40), Text = "✦ HACKING EVERYTHING IA ✦", Active = true }, main, 16)
+gradient(title, PURPLE, BLUE)
+draggable(title, main)
+local close = make("TextButton", { Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, -30, 0, -8), Text = "—", BackgroundColor3 = Color3.fromRGB(230, 60, 90) }, main, 13)
+local float = make("TextButton", { Size = UDim2.fromOffset(50, 50), Position = UDim2.new(0, 70, 0.18, 0), Text = "IA", TextSize = 18, Visible = false }, nil, 25)
+gradient(float, PURPLE, BLUE)
+outline(float, WHITE)
+local floatMoved = draggable(float, float)
+local function item(class, y, h, text)
+	return make(class, { Size = UDim2.new(1, -20, 0, h), Position = UDim2.fromOffset(10, y), Text = text, BackgroundColor3 = Color3.fromRGB(40, 40, 64) }, main)
+end
+local keyBox = item("TextBox", 48, 30, "")
+keyBox.PlaceholderText = apiKey ~= "" and "🔑 API key guardada ✔" or "🔑 Pega tu API key de Groq"
+keyBox.TextWrapped, keyBox.ClipsDescendants = false, true
+local levelBtn = item("TextButton", 84, 30, "🧠 Inteligencia: Alta")
+local tapBtn = item("TextButton", 120, 30, "⚡ Auto marcar: SI")
+local bannerBtn = item("TextButton", 156, 30, "💬 Cartel de respuesta: SI")
+local status = item("TextLabel", 192, 50, "Esperando una pregunta...")
+status.TextSize, status.TextColor3 = 12, Color3.fromRGB(170, 220, 255)
+
+local function setBanner(on)
+	showBanner = on
+	bannerBtn.Text = "💬 Cartel de respuesta: " .. (on and "SI" or "NO")
+	if not on then banner.Visible = false end
+end
+bannerX.Activated:Connect(function() setBanner(false) end)
+bannerBtn.Activated:Connect(function() setBanner(not showBanner) end)
+close.Activated:Connect(function() float.Position = main.Position; main.Visible, float.Visible = false, true end)
+float.Activated:Connect(function()
+	if floatMoved() then return end
+	main.Position = float.Position
+	main.Visible, float.Visible = true, false
+end)
 keyBox.FocusLost:Connect(function()
 	local k = keyBox.Text:match("^%s*(.-)%s*$")
 	if k == "" then return end
 	apiKey = k
 	pcall(writefile, KEY_FILE, k)
-	keyBox.Text, keyBox.PlaceholderText = "", "API key guardada ✔"
+	keyBox.Text, keyBox.PlaceholderText = "", "🔑 API key guardada ✔"
 end)
-modeBtn.Activated:Connect(function()
-	useAI = not useAI
-	modeBtn.Text = "Modo: " .. (useAI and "IA (Groq)" or "calculadora (instantáneo)")
+levelBtn.Activated:Connect(function()
+	level = level % #LEVELS + 1
+	levelBtn.Text = "🧠 Inteligencia: " .. LEVELS[level].name
 end)
 tapBtn.Activated:Connect(function()
 	autoTap = not autoTap
-	tapBtn.Text = "Auto marcar: " .. (autoTap and "SI" or "NO")
+	tapBtn.Text = "⚡ Auto marcar: " .. (autoTap and "SI" or "NO")
 end)
 
 local function shown(o)
@@ -162,23 +248,47 @@ local function shown(o)
 	return true
 end
 
--- Lee la pregunta "... = ???" y los botones numéricos de la mitad inferior.
+local function answerLike(t)
+	if #t == 0 or #t > 24 then return false end
+	if t:match("[%w]") then return true end
+	for glyph in FRACTIONS do if t:find(glyph, 1, true) then return true end end
+	return false
+end
+
+-- Respuestas = grupo de botones hermanos abajo. Pregunta = textos con "?" en la zona central.
 local function scan()
-	local question, options = nil, {}
-	local height = workspace.CurrentCamera.ViewportSize.Y
+	local view = workspace.CurrentCamera.ViewportSize
+	local texts, groups, taken = {}, {}, {}
 	for _, o in PlayerGui:GetDescendants() do
 		if (o:IsA("TextLabel") or o:IsA("TextButton")) and o:FindFirstAncestorOfClass("ScreenGui")
 			and not o:FindFirstAncestorOfClass("BillboardGui") and shown(o) then
 			local text = clean(o.Text)
-			if text:find("=%s*%?") then
-				question = text
-			elseif text:match("^%-?%d+%.?%d*$") and o.AbsolutePosition.Y > height * 0.55 then
-				local button = o:IsA("GuiButton") and o or o:FindFirstAncestorWhichIsA("GuiButton") or o
-				table.insert(options, { value = tonumber(text), text = text, button = button })
+			local x = (o.AbsolutePosition.X + o.AbsoluteSize.X / 2) / view.X
+			local y = (o.AbsolutePosition.Y + o.AbsoluteSize.Y / 2) / view.Y
+			if text ~= "" and x > 0.1 and x < 0.88 and not text:match("^%d+:%d%d$") then
+				local button = o:IsA("GuiButton") and o or o:FindFirstAncestorWhichIsA("GuiButton")
+				if button and y > 0.65 and answerLike(text) then
+					local g = groups[button.Parent] or {}
+					groups[button.Parent] = g
+					table.insert(g, { text = text, button = button, x = x })
+					taken[o] = true
+				end
+				table.insert(texts, { o = o, text = text, x = x, y = y })
 			end
 		end
 	end
-	return question, options
+	local options = {}
+	for _, g in groups do if #g > #options then options = g end end
+	table.sort(options, function(a, b) return a.x < b.x end)
+	table.sort(texts, function(a, b) return a.y < b.y end)
+	local question, context = {}, {}
+	for _, t in texts do
+		if not taken[t.o] then
+			if t.text:find("?", 1, true) or t.text:find("¿", 1, true) then table.insert(question, t.text) end
+			if #context < 30 then table.insert(context, string.format("[%d,%d] %s", t.x * 100, t.y * 100, t.text)) end
+		end
+	end
+	return question, options, table.concat(context, "\n")
 end
 
 local function press(button)
@@ -201,73 +311,78 @@ local function unmark()
 	if mark then mark:Destroy(); mark = nil end
 end
 
-local current, answer, pressed, busy = nil, nil, false, false
+local current, seen, answer, pressed, busy, cache = nil, 0, nil, false, false, {}
+local function reset()
+	current, seen, answer, pressed = nil, 0, nil, false
+	banner.Visible = false
+	unmark()
+end
+
 local function step()
-	local question, options = scan()
-	if not question then
-		current, answer, pressed = nil, nil, false
-		banner.Visible = false
-		unmark()
-		return
-	end
-	if #options < 2 then return end
+	local question, options, context = scan()
+	if #question == 0 or #options < 2 then return reset() end
 	local values = {}
-	for _, o in options do table.insert(values, o.text) end
-	local key = question .. "|" .. table.concat(values, ",")
+	for i, o in options do values[i] = o.text end
+	local key = table.concat(question, " ") .. "|" .. table.concat(values, " ")
 	if key ~= current then
-		current, answer, pressed = key, nil, false
-		banner.Visible = false
-		unmark()
+		reset()
+		current = key
 	end
-	if answer == nil and not busy then
-		busy = true
-		local asked = key
-		task.spawn(function()
-			local lhs = question:match("^(.-)=")
-			local exact = lhs and solve(lhs)
-			local result, note = exact, "Calculadora"
-			if useAI then
-				local ok, ai = pcall(askAI, question, values)
-				if ok then
-					result, note = ai, "IA"
-					-- la IA puede fallar en cuentas: la calculadora exacta manda si difiere
-					if exact and math.abs(exact - ai) > 1e-6 then result, note = exact, "IA falló, corregido" end
-				else
-					note = "Sin IA: " .. tostring(ai)
+	seen += 1
+	if answer == nil and not busy and seen >= 2 then
+		for _, q in question do answer = answer or localPick(q, values) end
+		if answer then
+			status.Text = "⚡ Cuenta directa (instantánea)"
+		else
+			busy = true
+			local asked, cfg = key, LEVELS[level]
+			status.Text = "🧠 Pensando... (" .. cfg.name .. ")"
+			local full = context .. "\nPREGUNTA: " .. table.concat(question, " ")
+			task.spawn(function()
+				local cacheKey = full .. "|" .. table.concat(values, " ")
+				local ok, result = true, cache[cacheKey]
+				local started = os.clock()
+				if not result then
+					ok, result = pcall(askAI, full, values, cfg)
+					-- si el modelo grande falla (límite de uso), probar el rápido
+					if not ok then ok, result = pcall(askAI, full, values, LEVELS[1]) end
 				end
-			end
-			busy = false
-			if alive and current == asked then
-				answer = result
-				status.Text = question .. "\n" .. note
-			end
-		end)
-	end
-	if answer == nil then return end
-	for _, o in options do
-		if math.abs(o.value - answer) < 1e-6 then
-			banner.Text, banner.Visible = "Pon: " .. o.text, true
-			if not mark or mark.Parent ~= o.button then
-				unmark()
-				mark = Instance.new("UIStroke")
-				mark.Color, mark.Thickness = Color3.fromRGB(255, 40, 40), 5
-				mark.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-				mark.Parent = o.button
-			end
-			if autoTap and not pressed then
-				pressed = true
-				local ok, done = pcall(press, o.button)
-				if not (ok and done) then status.Text = "No pude marcar solo, toca " .. o.text end
-			end
-			return
+				busy = false
+				if ok then cache[cacheKey] = result end
+				if alive and current == asked then
+					if ok then
+						answer = result
+						status.Text = string.format("✅ IA respondió en %.1f s", os.clock() - started)
+					else
+						answer = false
+						status.Text = "❌ " .. tostring(result)
+					end
+				end
+			end)
 		end
 	end
-	banner.Text, banner.Visible = "Respuesta: " .. format(answer), true
+	if not answer then return end
+	local o = options[answer]
+	if not o then return end
+	bannerText.Text, banner.Visible = "Pon: " .. o.text, showBanner
+	if not mark or mark.Parent ~= o.button then
+		unmark()
+		mark = Instance.new("UIStroke")
+		mark.Color, mark.Thickness = Color3.fromRGB(255, 40, 40), 5
+		mark.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		mark.Parent = o.button
+	end
+	if autoTap and not pressed then
+		pressed = true
+		local ok, done = pcall(press, o.button)
+		if not (ok and done) then status.Text = "No pude marcar solo, toca " .. o.text end
+	end
 end
 
 env.HEM_Cleanup = function()
 	alive = false
 	unmark()
+	for _, c in connections do c:Disconnect() end
 	screen:Destroy()
 	env.HEM_Cleanup = nil
 end
@@ -276,6 +391,6 @@ task.spawn(function()
 	while alive do
 		local ok, err = pcall(step)
 		if not ok then status.Text = "Error: " .. tostring(err) end
-		task.wait(0.2)
+		task.wait(0.1)
 	end
 end)
