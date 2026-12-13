@@ -17,7 +17,7 @@ local env = getgenv and getgenv() or _G
 if env.HEM_Cleanup then env.HEM_Cleanup() end
 
 local function clean(s)
-	s = s:gsub("<[^>]->", ""):gsub("−", "-"):gsub("–", "-"):gsub("×", "*"):gsub("÷", "/")
+	s = s:gsub("<[^<>]->", ""):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("−", "-"):gsub("–", "-"):gsub("×", "*"):gsub("÷", "/")
 	return (s:match("^%s*(.-)%s*$"))
 end
 
@@ -74,17 +74,29 @@ local function solve(expr)
 end
 
 local FRACTIONS = { ["½"]=1/2, ["⅓"]=1/3, ["⅔"]=2/3, ["¼"]=1/4, ["¾"]=3/4, ["⅕"]=1/5, ["⅖"]=2/5, ["⅗"]=3/5, ["⅘"]=4/5,
-	["⅙"]=1/6, ["⅚"]=5/6, ["⅛"]=1/8, ["⅜"]=3/8, ["⅝"]=5/8, ["⅞"]=7/8 }
+	["⅙"]=1/6, ["⅚"]=5/6, ["⅛"]=1/8, ["⅜"]=3/8, ["⅝"]=5/8, ["⅞"]=7/8, ["⅐"]=1/7, ["⅑"]=1/9, ["⅒"]=1/10 }
 
 local function valueOf(text)
 	if FRACTIONS[text] then return FRACTIONS[text] end
 	local pct = text:match("^(%-?[%d%.]+)%s*%%$")
 	if pct then return tonumber(pct) and tonumber(pct) / 100 end
+	for glyph, v in FRACTIONS do
+		local parts = string.format("(%d/%d)", math.floor(v * 2520 + 0.5), 2520)
+		text = text:gsub("(%d)%s*" .. glyph, "%1+" .. parts):gsub(glyph, parts)
+	end
 	return solve(text)
 end
 
 -- Cuentas puras (incluye "20% = ???"): respuesta instantánea si exactamente una opción coincide.
 local function localPick(question, options)
+	-- comparaciones "a [?] b"
+	local a, b = question:match("^%s*(.-)%s*%[%s*%?+%s*%]%s*(.-)%s*$")
+	if a then
+		local va, vb = valueOf(a), valueOf(b)
+		if not va or not vb then return nil end
+		local symbol = math.abs(va - vb) < 1e-9 and "=" or (va < vb and "<" or ">")
+		return table.find(options, symbol)
+	end
 	local lhs = question:match("^%s*([^=]-)%s*=%s*%?+")
 	local target = lhs and valueOf(lhs)
 	if not target then return nil end
@@ -100,6 +112,8 @@ local function localPick(question, options)
 end
 
 local alive, apiKey, autoTap, showBanner, level = true, "", true, true, 2
+local DELAYS = { { name = "Instantáneo", 0, 0 }, { name = "Aleatorio 1-3 s", 1, 3 }, { name = "Aleatorio 2-6 s", 2, 6 } }
+local delayMode = 1
 pcall(function() if isfile(KEY_FILE) then apiKey = readfile(KEY_FILE) end end)
 
 local function askAI(context, options, cfg)
@@ -184,18 +198,22 @@ local banner = make("Frame", { Size = UDim2.fromOffset(220, 46), Position = UDim
 gradient(banner, Color3.fromRGB(0, 190, 110), Color3.fromRGB(0, 110, 190))
 outline(banner, WHITE)
 local bannerText = make("TextLabel", { Size = UDim2.new(1, -44, 1, 0), Position = UDim2.fromOffset(8, 0), BackgroundTransparency = 1, TextSize = 22, TextScaled = true, Text = "" }, banner)
-local bannerX = make("TextButton", { Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -34, 0.5, -14), Text = "✕", BackgroundColor3 = DARK }, banner, 14)
+local bannerX = make("TextButton", { Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -34, 0.5, -14), Text = "X", BackgroundColor3 = DARK }, banner, 14)
 draggable(banner, banner)
 draggable(bannerText, banner)
 
-local main = make("Frame", { Size = UDim2.fromOffset(260, 330), Position = UDim2.new(0, 70, 0.08, 0), Visible = false, BackgroundColor3 = DARK, Active = true }, nil, 16)
+local main = make("Frame", { Size = UDim2.fromOffset(260, 366), Position = UDim2.new(0, 70, 0.08, 0), Visible = false, BackgroundColor3 = DARK, Active = true }, nil, 16)
 outline(main, PURPLE)
 local title = make("TextLabel", { Size = UDim2.new(1, 0, 0, 40), Text = "✦ HACKING EVERYTHING ✦", Active = true }, main, 16)
 gradient(title, PURPLE, BLUE)
+make("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = title.Text }, title)
+title.Text = ""
 draggable(title, main)
 local close = make("TextButton", { Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, -30, 0, -8), Text = "—", BackgroundColor3 = Color3.fromRGB(230, 60, 90) }, main, 13)
 local float = make("TextButton", { Size = UDim2.fromOffset(50, 50), Position = UDim2.new(0, 70, 0.18, 0), Text = "IA", TextSize = 18, Visible = false }, nil, 25)
 gradient(float, PURPLE, BLUE)
+make("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "IA", TextSize = 18 }, float)
+float.Text = ""
 outline(float, WHITE)
 local floatMoved = draggable(float, float)
 local function item(class, y, h, text)
@@ -209,7 +227,12 @@ local tapBtn = item("TextButton", 120, 30, "⚡ Auto marcar: SI")
 local bannerBtn = item("TextButton", 156, 30, "💬 Cartel de respuesta: SI")
 local jumpBtn = item("TextButton", 192, 30, "🦘 InfiniteJump: NO")
 local diagBtn = item("TextButton", 228, 30, "📋 Copiar diagnóstico")
-local status = item("TextLabel", 264, 58, "Buscando una pregunta...")
+local delayBtn = item("TextButton", 264, 30, "⏱ Tiempo: Instantáneo")
+delayBtn.Activated:Connect(function()
+	delayMode = delayMode % #DELAYS + 1
+	delayBtn.Text = "⏱ Tiempo: " .. DELAYS[delayMode].name
+end)
+local status = item("TextLabel", 300, 58, "Buscando una pregunta...")
 status.TextSize, status.TextColor3 = 15, Color3.fromRGB(150, 255, 190)
 
 local infiniteJump, unlocked = false, false
@@ -276,7 +299,7 @@ end
 
 local function answerLike(t)
 	if #t == 0 or #t > 24 then return false end
-	if t:match("[%w]") then return true end
+	if t:match("[%w]") or t == "<" or t == "=" or t == ">" or t == "≤" or t == "≥" then return true end
 	for glyph in FRACTIONS do if t:find(glyph, 1, true) then return true end end
 	return false
 end
@@ -297,6 +320,51 @@ local function visibleTexts()
 	end
 	table.sort(texts, function(a, b) return a.y < b.y end)
 	return texts
+end
+
+local function drawingLines()
+	local view, lines = workspace.CurrentCamera.ViewportSize, {}
+	for _, o in PlayerGui:GetDescendants() do
+		if o:IsA("Frame") and o:FindFirstAncestorOfClass("ScreenGui") and shown(o) and o.BackgroundTransparency < 0.5 then
+			local size, color = o.AbsoluteSize, o.BackgroundColor3
+			local long, short = math.max(size.X, size.Y), math.min(size.X, size.Y)
+			local cx, cy = o.AbsolutePosition.X + size.X / 2, o.AbsolutePosition.Y + size.Y / 2
+			if short > 0 and long / short >= 4 and color.G > color.R + 0.2 and color.G > color.B + 0.1
+				and cx > view.X * 0.45 and cx < view.X * 0.9 and cy < view.Y * 0.35 then
+				local turn = math.rad(o.AbsoluteRotation + (size.X >= size.Y and 0 or 90))
+				local dx, dy = math.cos(turn) * long / 2, math.sin(turn) * long / 2
+				table.insert(lines, { { cx - dx, cy - dy }, { cx + dx, cy + dy } })
+			end
+		end
+	end
+	return lines
+end
+
+-- Ángulo en grados entre dos segmentos, medido desde sus extremos más cercanos.
+local function angleBetween(a, b)
+	local best, va, vb = math.huge, nil, nil
+	for i = 1, 2 do
+		for j = 1, 2 do
+			local d = (a[i][1] - b[j][1]) ^ 2 + (a[i][2] - b[j][2]) ^ 2
+			if d < best then
+				best = d
+				va = { a[3 - i][1] - a[i][1], a[3 - i][2] - a[i][2] }
+				vb = { b[3 - j][1] - b[j][1], b[3 - j][2] - b[j][2] }
+			end
+		end
+	end
+	local dot = va[1] * vb[1] + va[2] * vb[2]
+	local cross = va[1] * vb[2] - va[2] * vb[1]
+	return math.deg(math.atan2(math.abs(cross), dot))
+end
+
+local ANGLE_NAMES = { acute = { "acute", "agudo" }, right = { "right", "recto", "derecha" }, obtuse = { "obtuse", "obtuso" } }
+local function anglePick(degrees, options)
+	local kind = math.abs(degrees - 90) <= 4 and "right" or (degrees < 90 and "acute" or "obtuse")
+	for i, o in options do
+		if table.find(ANGLE_NAMES[kind], string.lower(o)) then return i end
+	end
+	return nil
 end
 
 local function scan()
@@ -368,6 +436,17 @@ diagBtn.Activated:Connect(function()
 	for _, t in visibleTexts() do
 		table.insert(lines, string.format("%s %s>%s [%.2f,%.2f] %s", t.o.ClassName, t.o.Parent.Name, t.o.Name, t.x, t.y, t.text))
 	end
+	local view = workspace.CurrentCamera.ViewportSize
+	for _, o in PlayerGui:GetDescendants() do
+		if o:IsA("GuiObject") and o:FindFirstAncestorOfClass("ScreenGui") and shown(o) then
+			local x, y = o.AbsolutePosition.X / view.X, o.AbsolutePosition.Y / view.Y
+			if x > 0.45 and x < 0.8 and y < 0.3 then
+				local extra = o:IsA("ImageLabel") and o.Image or ""
+				table.insert(lines, string.format("DIBUJO %s %s [%.2f,%.2f] %dx%d rot=%d t=%.1f %s %s", o.ClassName, o.Name, x, y,
+					o.AbsoluteSize.X, o.AbsoluteSize.Y, o.AbsoluteRotation, o.BackgroundTransparency, tostring(o.BackgroundColor3), extra))
+			end
+		end
+	end
 	local ok = pcall(setclipboard, table.concat(lines, "\n"))
 	status.Text = ok and ("Copiado: " .. #lines .. " textos. Pégalo en el chat.") or "Tu executor no permite copiar"
 end)
@@ -377,9 +456,10 @@ local function unmark()
 	if mark then mark:Destroy(); mark = nil end
 end
 
-local current, seen, answer, attempts, lastTry, cache, pending = nil, 0, nil, 0, 0, {}, {}
+local current, seen, answer, attempts, lastTry, cache, pending, tapAt = nil, 0, nil, 0, 0, {}, {}, 0
 local function reset()
 	current, seen, answer, attempts, lastTry = nil, 0, nil, 0, 0
+	cache, pending = {}, {}
 	banner.Visible = false
 	unmark()
 end
@@ -399,12 +479,32 @@ local function step()
 	local values = {}
 	for i, o in options do values[i] = o.text end
 	local asked = table.concat(question, " ") .. "|" .. table.concat(values, " ")
+	local title = string.lower(table.concat(question, " "))
+	local isAngle = title:find("ngulo") or title:find("angle")
+	local degrees
+	if isAngle then
+		local lines = drawingLines()
+		if #lines == 2 then
+			degrees = angleBetween(lines[1], lines[2])
+			asked = asked .. "|" .. math.floor(degrees + 0.5)
+		end
+	end
 	if asked ~= current then
 		reset()
 		current = asked
+		local range = DELAYS[delayMode]
+		tapAt = os.clock() + range[1] + math.random() * (range[2] - range[1])
 	end
 	seen += 1
 	if seen < 2 then return end
+	if isAngle and answer == nil then
+		answer = degrees and anglePick(degrees, values)
+		if not answer then
+			-- sin ver el dibujo cualquier respuesta seria al azar
+			status.Text = "No puedo leer el dibujo: pulsa Copiar diagnóstico"
+			return
+		end
+	end
 	if answer == nil then
 		for _, q in question do answer = answer or localPick(q, values) end
 		answer = answer or cache[asked]
@@ -413,17 +513,18 @@ local function step()
 		if not pending[asked] then
 			pending[asked] = true
 			local cfg = LEVELS[level]
+			local results, waiting = cache, pending
 			local full = context .. "\nPREGUNTA: " .. table.concat(question, " ")
 			status.Text = "🧠 Pensando... (" .. cfg.name .. ")"
 			task.spawn(function()
 				local ok, result = pcall(askAI, full, values, cfg)
 				if not ok then ok, result = pcall(askAI, full, values, LEVELS[1]) end
 				if ok then
-					cache[asked], pending[asked] = result, nil
+					results[asked], waiting[asked] = result, nil
 				else
 					status.Text = "❌ " .. tostring(result)
 					task.wait(4)
-					pending[asked] = nil
+					waiting[asked] = nil
 				end
 			end)
 		end
@@ -431,8 +532,10 @@ local function step()
 	end
 	local o = options[answer]
 	if not o then return end
-	bannerText.Text, banner.Visible = "Pon: " .. o.text, showBanner
-	status.Text = question[1] .. "\n✅ " .. o.text
+	local SPANISH = { Acute = "Agudo", Right = "Derecha (recto)", Obtuse = "Obtuso" }
+	local shownText = SPANISH[o.text] or o.text
+	bannerText.Text, banner.Visible = "Pon: " .. shownText, showBanner
+	status.Text = question[1] .. "\n✅ " .. shownText
 	local target = buttonFor(o.o) or o.o
 	if not mark or mark.Parent ~= target then
 		unmark()
@@ -441,7 +544,7 @@ local function step()
 		mark.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		mark.Parent = target
 	end
-	if autoTap and not done and attempts < 4 and os.clock() - lastTry > 0.4 then
+	if autoTap and not done and attempts < 4 and os.clock() >= tapAt and os.clock() - lastTry > 0.4 then
 		attempts += 1
 		lastTry = os.clock()
 		press(o.o, attempts)
