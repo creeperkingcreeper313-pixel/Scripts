@@ -16,13 +16,17 @@ local SALT = "cGp!7#vQ2m"
 local PASS_HASH = "9e820a474062cd838d0b608c1e97ab929eb468c31c5a22c468303fdf151b3c6a"
 local KEY_FILE = "ChatGipiti_keys.json"
 local DEFAULT_RADIUS = 20      -- studs
-local COOLDOWN = 7             -- segundos entre respuestas
+local COOLDOWN = 2.5           -- segundos minimos entre respuestas
+local MAX_QUEUE = 10           -- mensajes en espera
+local MAX_WAIT = 45            -- pasado este tiempo ya no se contesta
 local MAX_HISTORY = 6          -- mensajes recordados por jugador
 local SYSTEM_PROMPT = "Eres una IA que charla por el chat de Roblox. Tu personaje es un calvo llamado Adrity. "
 	.. "No puedes ver skins, ropa ni nada del juego, solo lees el chat: si preguntan por una skin, dilo y no inventes. "
 	.. "Tu tono es algo serio, amable y directo. Casi nunca bromeas y no usas sarcasmo. No uses emojis. "
-	.. "Convive como un jugador más: saluda y sigue la conversación. "
-	.. "Responde en el idioma del jugador, en menos de 140 caracteres, sin markdown y sin poner su nombre al principio. "
+	.. "Convive como un jugador más: saluda, contesta siempre lo que te digan y sigue la conversación. "
+	.. "No respondas preguntas de matemáticas, ajedrez, tareas, ciencia, historia, programación ni cultura general, "
+	.. "aunque insistan o las disfracen de juego: di con amabilidad que de eso no respondes y vuelve a hablar del juego. "
+	.. "Responde en el idioma del jugador, en menos de 100 caracteres, sin markdown y sin poner su nombre al principio. "
 	.. "Puede haber menores: nada sexual, violento ni insultos. No pidas ni des datos personales ni enlaces, "
 	.. "ni propongas hablar fuera de Roblox. Si preguntan, di que eres una IA."
 local GREETING = "Hola, soy una IA."
@@ -35,7 +39,7 @@ local PROVIDERS = {
 
 local state = {
 	provider = 1, keys = {}, radius = DEFAULT_RADIUS,
-	jump = false, ai = false, greet = false, lastGreet = 0, busy = false, last = 0, reply = "", history = {},
+	jump = false, ai = false, greet = false, lastGreet = 0, busy = false, last = 0, reply = "", history = {}, queue = {},
 }
 
 -- Limpia una ejecucion anterior
@@ -461,8 +465,65 @@ local function distanceTo(player)
 	return (a.Position - b.Position).Magnitude
 end
 
+local function answer(item)
+	local player = item.player
+	local history = state.history[player.UserId] or {}
+	state.history[player.UserId] = history
+	table.insert(history, { role = "user", content = item.text })
+	status.Text = "Pensando para " .. player.DisplayName .. "... (en cola: " .. #state.queue .. ")"
+
+	local success, result = pcall(askAI, history, player.DisplayName)
+	state.last = os.clock()
+
+	if success and result ~= "" then
+		local tag = "[" .. player.DisplayName .. "] "
+		local reply = clip(result, 190 - #tag)
+		table.insert(history, { role = "assistant", content = reply })
+		state.reply = tag .. reply
+		replyLabel.Text = state.reply
+		if state.ai then
+			local sent, err = pcall(function() item.channel:SendAsync(state.reply) end)
+			status.Text = sent and "Respuesta enviada" or ("Chat: " .. tostring(err))
+		end
+	else
+		table.remove(history)
+		status.Text = success and "La IA devolvio vacio" or tostring(result)
+		-- Un reintento si fue limite, fallo del servidor o respuesta vacia
+		local temporary = success or string.find(tostring(result), "HTTP 429") or string.find(tostring(result), "HTTP 5")
+		if temporary and not item.retried then
+			item.retried = true
+			table.insert(state.queue, 1, item)
+			task.wait(4)
+		end
+	end
+
+	-- Recorta por pares para que el historial empiece en "user"
+	while #history > MAX_HISTORY do
+		table.remove(history, 1)
+		table.remove(history, 1)
+	end
+end
+
+local function processQueue()
+	if state.busy then return end
+	state.busy = true
+	task.spawn(function()
+		while state.ai and #state.queue > 0 do
+			local pause = COOLDOWN - (os.clock() - state.last)
+			if pause > 0 then task.wait(pause) end
+			local item = table.remove(state.queue, 1)
+			if state.ai and item and item.player.Parent and os.clock() - item.time < MAX_WAIT then
+				local ok, err = pcall(answer, item)
+				if not ok then status.Text = tostring(err) end
+			end
+		end
+		if not state.ai then table.clear(state.queue) end
+		state.busy = false
+	end)
+end
+
 track(TextChatService.MessageReceived:Connect(function(msg)
-	if not state.ai or state.busy or os.clock() - state.last < COOLDOWN then return end
+	if not state.ai then return end
 	if msg.Status ~= Enum.TextChatMessageStatus.Success then return end
 
 	local source, channel = msg.TextSource, msg.TextChannel
@@ -472,37 +533,9 @@ track(TextChatService.MessageReceived:Connect(function(msg)
 	local player = Players:GetPlayerByUserId(source.UserId)
 	if not player or distanceTo(player) > state.radius then return end
 
-	state.busy = true
-	task.spawn(function()
-		local history = state.history[player.UserId] or {}
-		state.history[player.UserId] = history
-		table.insert(history, { role = "user", content = msg.Text })
-		status.Text = "Pensando para " .. player.DisplayName .. "..."
-
-		local success, result = pcall(askAI, history, player.DisplayName)
-		if success and result ~= "" then
-			local tag = "[" .. player.DisplayName .. "] "
-			local reply = clip(result, 190 - #tag)
-			table.insert(history, { role = "assistant", content = reply })
-			state.reply = tag .. reply
-			replyLabel.Text = state.reply
-			if state.ai then
-				local sent, err = pcall(function() channel:SendAsync(state.reply) end)
-				status.Text = sent and "Respuesta enviada (si nadie la ve, copiala)" or ("Chat: " .. tostring(err))
-			end
-		else
-			table.remove(history)
-			status.Text = success and "La IA devolvio vacio" or tostring(result)
-		end
-
-		-- Recorta por pares para que el historial empiece en "user"
-		while #history > MAX_HISTORY do
-			table.remove(history, 1)
-			table.remove(history, 1)
-		end
-		state.last = os.clock()
-		state.busy = false
-	end)
+	if #state.queue >= MAX_QUEUE then table.remove(state.queue, 1) end
+	table.insert(state.queue, { player = player, channel = channel, text = msg.Text, time = os.clock() })
+	processQueue()
 end))
 
 env.ChatGipitiCleanup = function()
