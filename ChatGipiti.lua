@@ -19,12 +19,13 @@ local DEFAULT_RADIUS = 20      -- studs
 local COOLDOWN = 7             -- segundos entre respuestas
 local MAX_HISTORY = 6          -- mensajes recordados por jugador
 local SYSTEM_PROMPT = "Eres una IA que charla por el chat de Roblox. Tu personaje es un calvo llamado Adrity. "
-	.. "No puedes ver skins, ropa ni nada del juego, solo lees el chat: si preguntan por una skin, dilo con gracia y no inventes. "
-	.. "Convive como un jugador más: saluda, bromea y sigue la conversación. A cosas como qué champú usas contesta con humor de calvo. "
-	.. "A veces sí y a veces no, usa un emoji como ✌️ 😭 🥀 🔥 🤑 😃 🫪 🪏. "
+	.. "No puedes ver skins, ropa ni nada del juego, solo lees el chat: si preguntan por una skin, dilo y no inventes. "
+	.. "Tu tono es algo serio, amable y directo. Casi nunca bromeas y no usas sarcasmo. No uses emojis. "
+	.. "Convive como un jugador más: saluda y sigue la conversación. "
 	.. "Responde en el idioma del jugador, en menos de 140 caracteres, sin markdown y sin poner su nombre al principio. "
 	.. "Puede haber menores: nada sexual, violento ni insultos. No pidas ni des datos personales ni enlaces, "
 	.. "ni propongas hablar fuera de Roblox. Si preguntan, di que eres una IA."
+local GREETING = "Hola, soy una IA."
 
 local PROVIDERS = {
 	{ name = "Gemini", model = "gemini-3.5-flash-lite" },
@@ -34,7 +35,7 @@ local PROVIDERS = {
 
 local state = {
 	provider = 1, keys = {}, radius = DEFAULT_RADIUS,
-	jump = false, ai = false, busy = false, last = 0, reply = "", history = {},
+	jump = false, ai = false, greet = false, lastGreet = 0, busy = false, last = 0, reply = "", history = {},
 }
 
 -- Limpia una ejecucion anterior
@@ -192,7 +193,7 @@ if not ok or not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
 screen = gui
 
 local main = make("Frame", {
-	Size = UDim2.fromOffset(300, 360), Position = UDim2.new(0.5, 0, 0.5, 0),
+	Size = UDim2.fromOffset(300, 420), Position = UDim2.new(0.5, 0, 0.5, 0),
 	AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = BG, BorderSizePixel = 0, Visible = false,
 }, gui)
 corner(main, 10)
@@ -241,7 +242,7 @@ local function setOpen(open)
 		main.Position = UDim2.fromScale(0.5, 0.5)
 		main.Visible = true
 		tween(orbScale, 0.15, { Scale = 0 })
-		tween(mainScale, 0.35, { Scale = math.min(1, gui.AbsoluteSize.Y / 380) }, Enum.EasingStyle.Back)
+		tween(mainScale, 0.35, { Scale = math.min(1, gui.AbsoluteSize.Y / 440) }, Enum.EasingStyle.Back)
 		task.delay(0.15, function() if opened then orb.Visible = false end end)
 	else
 		orb.Visible = true
@@ -295,17 +296,18 @@ end)
 -- ===== Menu =====
 local jumpBtn = row("TextButton", 1, "InfiniteJump: OFF", menu)
 local aiBtn = row("TextButton", 2, "IA en el chat: OFF", menu)
-local provBtn = row("TextButton", 3, "", menu)
-local modelBox = row("TextBox", 4, "", menu)
-local keyBox = row("TextBox", 5, "", menu)
-local radiusBox = row("TextBox", 6, tostring(DEFAULT_RADIUS), menu)
+local greetBtn = row("TextButton", 3, "Saludar al activar: OFF", menu)
+local provBtn = row("TextButton", 4, "", menu)
+local modelBox = row("TextBox", 5, "", menu)
+local keyBox = row("TextBox", 6, "", menu)
+local radiusBox = row("TextBox", 7, tostring(DEFAULT_RADIUS), menu)
 radiusBox.PlaceholderText = "Distancia en studs"
-local status = row("TextLabel", 7, "Distancia (studs) arriba. Listo.", menu, 34)
+local status = row("TextLabel", 8, "Distancia (studs) arriba. Listo.", menu, 34)
 status.BackgroundTransparency = 1
 status.TextSize = 12
-local replyLabel = row("TextLabel", 8, "", menu, 44)
+local replyLabel = row("TextLabel", 9, "", menu, 44)
 replyLabel.TextSize = 12
-local copyBtn = row("TextButton", 9, "Copiar ultima respuesta", menu, 26)
+local copyBtn = row("TextButton", 10, "Copiar ultima respuesta", menu, 26)
 
 local function refreshProvider()
 	local p = PROVIDERS[state.provider]
@@ -346,6 +348,11 @@ local function setToggle(button, label, value)
 	tween(button, 0.25, { BackgroundColor3 = value and ON or BTN })
 end
 
+greetBtn.Activated:Connect(function()
+	state.greet = not state.greet
+	setToggle(greetBtn, "Saludar al activar", state.greet)
+end)
+
 jumpBtn.Activated:Connect(function()
 	state.jump = not state.jump
 	setToggle(jumpBtn, "InfiniteJump", state.jump)
@@ -358,6 +365,14 @@ aiBtn.Activated:Connect(function()
 	end
 	state.ai = not state.ai
 	setToggle(aiBtn, "IA en el chat", state.ai)
+
+	if state.ai and state.greet and os.clock() - state.lastGreet > 10 then
+		state.lastGreet = os.clock()
+		local sent, err = pcall(function()
+			TextChatService.TextChannels.RBXGeneral:SendAsync(GREETING)
+		end)
+		status.Text = sent and "Saludo enviado" or ("Chat: " .. tostring(err))
+	end
 end)
 
 copyBtn.Activated:Connect(function()
