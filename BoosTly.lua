@@ -7,7 +7,22 @@ local PASSWORD = "1234"
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 local LP = Players.LocalPlayer
+
+local env = getgenv and getgenv() or _G
+if env.BoosTlyCleanup then pcall(env.BoosTlyCleanup) end
+local alive, conns = true, {}
+local function connect(signal, fn)
+	local c = signal:Connect(fn)
+	table.insert(conns, c)
+	return c
+end
+local function tween(obj, time, props, style)
+	local t = TweenService:Create(obj, TweenInfo.new(time, style or Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props)
+	t:Play()
+	return t
+end
 
 local ACCENT = Color3.fromRGB(155, 92, 255)
 local BG = Color3.fromRGB(16, 16, 22)
@@ -22,7 +37,8 @@ local state = {
 	aimFast = false,
 	fov = 220,
 	esp = false,
-	hitbox = 1.0,
+	hitbox = 8,
+	hitboxOn = false,
 }
 
 local function new(class, props, parent)
@@ -92,13 +108,17 @@ if not okParent or not gui.Parent then
 end
 
 local win = new("Frame", {
-	Size = UDim2.fromOffset(400, 540),
-	Position = UDim2.new(0.5, -200, 0.5, -270),
+	Size = UDim2.fromOffset(290, 340),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
+	AnchorPoint = Vector2.new(0.5, 0.5),
 	BackgroundColor3 = BG,
 	BorderSizePixel = 0,
+	ClipsDescendants = true,
 }, gui)
 corner(win, 12)
-stroke(win, ACCENT, 1, 0.6)
+stroke(win, ACCENT, 1.5, 0.3)
+local winScale = new("UIScale", { Scale = 0.6 }, win)
+tween(winScale, 0.35, { Scale = 1 }, Enum.EasingStyle.Back)
 
 local titleBar = new("Frame", {
 	Size = UDim2.new(1, 0, 0, 40),
@@ -132,28 +152,51 @@ corner(closeBtn, 8)
 drag(win, titleBar)
 
 local floatBtn = new("TextButton", {
-	Size = UDim2.fromOffset(46, 46),
-	Position = UDim2.new(0, 40, 0.5, -23),
+	Size = UDim2.fromOffset(48, 48),
+	Position = UDim2.new(0, 60, 0.4, 0),
+	AnchorPoint = Vector2.new(0.5, 0.5),
 	BackgroundColor3 = ACCENT,
 	BorderSizePixel = 0,
-	Font = Enum.Font.GothamBold,
-	TextSize = 22,
+	AutoButtonColor = false,
+	Font = Enum.Font.GothamBlack,
+	TextSize = 18,
 	TextColor3 = Color3.new(1, 1, 1),
-	Text = "≡",
+	Text = "BT",
 	Visible = false,
 	ZIndex = 50,
 }, gui)
-corner(floatBtn, 23)
+corner(floatBtn, 24)
+local ballScale = new("UIScale", { Scale = 0 }, floatBtn)
+local ring = new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Transparency = 0.2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, floatBtn)
+TweenService:Create(ring, TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Thickness = 6, Transparency = 0.85 }):Play()
 drag(floatBtn, floatBtn)
 
+local pressedAt
+floatBtn.InputBegan:Connect(function() pressedAt = floatBtn.Position end)
+
+local busy = false
 closeBtn.MouseButton1Click:Connect(function()
+	if busy then return end
+	busy = true
+	tween(winScale, 0.2, { Scale = 0 }).Completed:Wait()
 	win.Visible = false
 	floatBtn.Visible = true
+	tween(ballScale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
+	busy = false
 end)
 floatBtn.MouseButton1Click:Connect(function()
-	win.Visible = true
+	local p = floatBtn.Position
+	local moved = pressedAt and (math.abs(p.X.Offset - pressedAt.X.Offset) + math.abs(p.Y.Offset - pressedAt.Y.Offset)) > 6
+	if busy or moved then return end
+	busy = true
+	tween(ballScale, 0.15, { Scale = 0 }).Completed:Wait()
 	floatBtn.Visible = false
-end)--==========================================================
+	win.Visible = true
+	tween(winScale, 0.35, { Scale = 1 }, Enum.EasingStyle.Back)
+	busy = false
+end)
+
+--==========================================================
 -- BoosTly  |  PARTE 2 de 4  (contraseña + controles)
 --==========================================================
 local passPanel = new("Frame", {
@@ -164,7 +207,7 @@ local passPanel = new("Frame", {
 
 new("TextLabel", {
 	Size = UDim2.new(1, -40, 0, 24),
-	Position = UDim2.new(0, 20, 0, 110),
+	Position = UDim2.new(0, 20, 0, 40),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold,
 	TextSize = 17,
@@ -174,7 +217,7 @@ new("TextLabel", {
 
 local box = new("TextBox", {
 	Size = UDim2.new(1, -80, 0, 38),
-	Position = UDim2.new(0, 40, 0, 150),
+	Position = UDim2.new(0, 40, 0, 80),
 	BackgroundColor3 = PANEL,
 	BorderSizePixel = 0,
 	Font = Enum.Font.Gotham,
@@ -189,7 +232,7 @@ stroke(box, OFF, 1, 0)
 
 local enterBtn = new("TextButton", {
 	Size = UDim2.new(1, -80, 0, 34),
-	Position = UDim2.new(0, 40, 0, 198),
+	Position = UDim2.new(0, 40, 0, 128),
 	BackgroundColor3 = ACCENT,
 	BorderSizePixel = 0,
 	Font = Enum.Font.GothamBold,
@@ -201,7 +244,7 @@ corner(enterBtn, 8)
 
 local err = new("TextLabel", {
 	Size = UDim2.new(1, -80, 0, 20),
-	Position = UDim2.new(0, 40, 0, 240),
+	Position = UDim2.new(0, 40, 0, 172),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
 	TextSize = 12,
@@ -297,11 +340,11 @@ local function createToggle(parent, text, default, callback)
 	local value = default
 	local function apply()
 		if value then
-			btn.BackgroundColor3 = ACCENT
-			knob.Position = UDim2.fromOffset(27, 3)
+			tween(btn, 0.2, { BackgroundColor3 = ACCENT })
+			tween(knob, 0.25, { Position = UDim2.fromOffset(27, 3) }, Enum.EasingStyle.Back)
 		else
-			btn.BackgroundColor3 = OFF
-			knob.Position = UDim2.fromOffset(3, 3)
+			tween(btn, 0.2, { BackgroundColor3 = OFF })
+			tween(knob, 0.25, { Position = UDim2.fromOffset(3, 3) }, Enum.EasingStyle.Back)
 		end
 		callback(value)
 	end
@@ -433,83 +476,85 @@ UIS.JumpRequest:Connect(function()
 	end
 end)
 
-local boxes = {}
-local espConns = {}
+local espFolder = new("Folder", { Name = "BoosTlyESP" }, gui.Parent)
+local esp, originals = {}, {}
 
-local function removeBox(plr)
-	if boxes[plr] then
-		boxes[plr]:Destroy()
-		boxes[plr] = nil
-	end
-end
-
-local function addBox(plr)
-	if not state.esp or plr == LP then
-		return
-	end
+local function aliveParts(plr)
 	local char = plr.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not hrp or not hum or hum.Health <= 0 then
-		return
-	end
-	removeBox(plr)
-	local b = Instance.new("BoxHandleAdornment")
-	b.Name = "BoosTlyHitbox"
-	b.Adornee = hrp
-	b.AlwaysOnTop = true
-	b.ZIndex = 5
-	b.Transparency = 0.55
-	b.Color3 = ACCENT
-	b.Size = Vector3.new(4, 5, 4) * state.hitbox
-	b.Parent = hrp
-	boxes[plr] = b
+	if hrp and hum and hum.Health > 0 then return char, hrp, hum end
+	return nil
 end
 
-local function refreshBoxSizes()
-	for _, b in pairs(boxes) do
-		if b and b.Parent then
-			b.Size = Vector3.new(4, 5, 4) * state.hitbox
+local function removeEsp(plr)
+	local e = esp[plr]
+	if not e then return end
+	e.highlight:Destroy()
+	e.board:Destroy()
+	esp[plr] = nil
+end
+
+local function updateEsp(plr)
+	local char, hrp, hum = aliveParts(plr)
+	if not state.esp or not char then return removeEsp(plr) end
+	local e = esp[plr]
+	if not e or e.char ~= char then
+		removeEsp(plr)
+		local hl = new("Highlight", { Adornee = char, FillColor = ACCENT, FillTransparency = 0.6,
+			OutlineColor = Color3.new(1, 1, 1), DepthMode = Enum.HighlightDepthMode.AlwaysOnTop }, espFolder)
+		local board = new("BillboardGui", { Adornee = hrp, Size = UDim2.fromOffset(150, 32), StudsOffset = Vector3.new(0, 3.5, 0), AlwaysOnTop = true }, espFolder)
+		local label = new("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
+			TextSize = 12, TextStrokeTransparency = 0 }, board)
+		e = { char = char, highlight = hl, board = board, label = label }
+		esp[plr] = e
+	end
+	local cam = workspace.CurrentCamera
+	local dist = (hrp.Position - cam.CFrame.Position).Magnitude
+	e.label.Text = string.format("%s\n%d HP · %d m", plr.DisplayName, math.floor(hum.Health), math.floor(dist))
+	e.label.TextColor3 = Color3.fromRGB(255, 70, 70):Lerp(Color3.fromRGB(80, 255, 120), math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1))
+end
+
+local function restoreHitbox(part)
+	local o = originals[part]
+	if not o then return end
+	if part.Parent then
+		part.Size, part.Transparency, part.CanCollide, part.Massless = o.Size, o.Transparency, o.CanCollide, o.Massless
+		part.Color, part.Material = o.Color, o.Material
+	end
+	originals[part] = nil
+end
+
+local function applyHitboxes()
+	local wanted = {}
+	if state.hitboxOn then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local char, hrp = aliveParts(plr)
+			if plr ~= LP and char then
+				originals[hrp] = originals[hrp] or { Size = hrp.Size, Transparency = hrp.Transparency, CanCollide = hrp.CanCollide,
+					Massless = hrp.Massless, Color = hrp.Color, Material = hrp.Material }
+				hrp.Size = Vector3.new(state.hitbox, state.hitbox, state.hitbox)
+				hrp.Transparency, hrp.CanCollide, hrp.Massless = 0.7, false, true
+				hrp.Color, hrp.Material = ACCENT, Enum.Material.ForceField
+				wanted[hrp] = true
+			end
 		end
+	end
+	for part in pairs(originals) do
+		if not wanted[part] then restoreHitbox(part) end
 	end
 end
 
-local function startEsp()
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LP then
-			addBox(plr)
-			table.insert(espConns, plr.CharacterAdded:Connect(function()
-				task.wait(0.6)
-				addBox(plr)
-			end))
+connect(RunService.Stepped, applyHitboxes)
+connect(Players.PlayerRemoving, removeEsp)
+task.spawn(function()
+	while alive do
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LP then pcall(updateEsp, plr) end
 		end
+		task.wait(0.1)
 	end
-	table.insert(espConns, Players.PlayerAdded:Connect(function(plr)
-		if plr == LP then
-			return
-		end
-		addBox(plr)
-		table.insert(espConns, plr.CharacterAdded:Connect(function()
-			task.wait(0.6)
-			addBox(plr)
-		end))
-	end))
-	table.insert(espConns, Players.PlayerRemoving:Connect(function(plr)
-		removeBox(plr)
-	end))
-end
-
-local function stopEsp()
-	for _, c in ipairs(espConns) do
-		pcall(function()
-			c:Disconnect()
-		end)
-	end
-	espConns = {}
-	for plr in pairs(boxes) do
-		removeBox(plr)
-	end
-end
+end)
 
 local targetCircle, fovCircle
 if Drawing then
@@ -550,7 +595,7 @@ local function getTarget(cam, center)
 	return best, bestHead
 end
 
-RunService.RenderStepped:Connect(function(dt)
+connect(RunService.RenderStepped, function(dt)
 	local cam = workspace.CurrentCamera
 	if not cam then
 		return
@@ -609,30 +654,16 @@ createSlider(sAim, "FOV", 60, 400, 220, "px", function(v)
 end)
 
 local sEsp = section("ESP")
-createToggle(sEsp, "Hitbox en jugadores", false, function(v)
+createToggle(sEsp, "ESP (nombre, vida, distancia)", false, function(v)
 	state.esp = v
-	if v then
-		startEsp()
-	else
-		stopEsp()
-	end
 end)
-local setHitbox = createSlider(sEsp, "Tamaño de hitbox", 0.5, 3.0, 1.0, "x", function(v)
+
+local sHit = section("Hitbox")
+createToggle(sHit, "Agrandar hitbox", false, function(v)
+	state.hitboxOn = v
+end)
+createSlider(sHit, "Tamaño", 2, 20, 8, " studs", function(v)
 	state.hitbox = v
-	refreshBoxSizes()
-end)
-local normalBtn = new("TextButton", {
-	Size = UDim2.new(1, 0, 0, 26),
-	BackgroundColor3 = OFF,
-	BorderSizePixel = 0,
-	Font = Enum.Font.Gotham,
-	TextSize = 12,
-	TextColor3 = TEXT,
-	Text = "Tamaño normal (1.0x)",
-}, sEsp)
-corner(normalBtn, 6)
-normalBtn.MouseButton1Click:Connect(function()
-	setHitbox(1.0)
 end)
 
 new("TextLabel", {
@@ -641,14 +672,21 @@ new("TextLabel", {
 	Font = Enum.Font.Gotham,
 	TextSize = 10,
 	TextColor3 = MUTED,
-	Text = ScriptName .. "  •  v1.0",
+	Text = ScriptName .. "  •  v2.0",
 }, content)
 
 local function submit()
 	if box.Text == PASSWORD then
 		passPanel.Visible = false
 		content.Visible = true
+		content.Position = UDim2.fromOffset(290, 40)
+		tween(content, 0.35, { Position = UDim2.fromOffset(0, 40) })
 	else
+		local base = box.Position
+		for i = 1, 4 do
+			tween(box, 0.05, { Position = base + UDim2.fromOffset(i % 2 == 0 and -8 or 8, 0) }).Completed:Wait()
+		end
+		box.Position = base
 		err.Text = "Contraseña incorrecta"
 		box.Text = ""
 	end
@@ -660,5 +698,17 @@ box.FocusLost:Connect(function(enter)
 		submit()
 	end
 end)
+
+env.BoosTlyCleanup = function()
+	alive = false
+	state.infJump, state.aim, state.esp, state.hitboxOn = false, false, false, false
+	for _, c in ipairs(conns) do c:Disconnect() end
+	applyHitboxes()
+	if targetCircle then targetCircle:Remove() end
+	if fovCircle then fovCircle:Remove() end
+	espFolder:Destroy()
+	gui:Destroy()
+	env.BoosTlyCleanup = nil
+end
 
 print("[BoosTly] cargado correctamente")
