@@ -1,277 +1,96 @@
---[[
-==========================================================
-   BoosTly  |  Script para Roblox
-   Contraseña por defecto: 1234
-   Módulos: InfiniteJump / AimAssist / Hitbox ESP
-==========================================================
-]]
+--==========================================================
+-- BoosTly  |  PARTE 1 de 4  (base + ventana)
+--==========================================================
+local ScriptName = "BoosTly"
+local PASSWORD = "1234"
 
--- ================= CONFIG =================
-local ScriptName = "BoosTly"      -- <-- aquí pones el título de tu script
-local PASSWORD   = "1234"         -- <-- aquí pones tu contraseña
-
-local Players    = game:GetService("Players")
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UIS        = game:GetService("UserInputService")
-local Tween      = game:GetService("TweenService")
-local LP         = Players.LocalPlayer
+local UIS = game:GetService("UserInputService")
+local LP = Players.LocalPlayer
 
 local ACCENT = Color3.fromRGB(155, 92, 255)
-local BG     = Color3.fromRGB(16, 16, 22)
-local PANEL  = Color3.fromRGB(24, 24, 33)
-local OFF    = Color3.fromRGB(45, 45, 60)
-local TEXT   = Color3.fromRGB(235, 235, 245)
-local MUTED  = Color3.fromRGB(140, 140, 160)
+local BG = Color3.fromRGB(16, 16, 22)
+local PANEL = Color3.fromRGB(24, 24, 33)
+local OFF = Color3.fromRGB(45, 45, 60)
+local TEXT = Color3.fromRGB(235, 235, 245)
+local MUTED = Color3.fromRGB(140, 140, 160)
 
--- ================= ESTADO =================
 local state = {
-	infJump  = false,
-	aim      = false,
-	aimFast  = false,
-	fov      = 220,
-	esp      = false,
-	hitbox   = 1.0,
+	infJump = false,
+	aim = false,
+	aimFast = false,
+	fov = 220,
+	esp = false,
+	hitbox = 1.0,
 }
 
--- ================= PARENT =================
-local parentGui = (function()
-	local ok, g = pcall(function()
-		return gethui and gethui() or game:GetService("CoreGui")
-	end)
-	if ok and g then return g end
-	return LP:WaitForChild("PlayerGui")
-end)
-
-local old = parentGui:FindFirstChild("BoosTly")
-if old then old:Destroy() end
-
--- ================= HELPERS =================
 local function new(class, props, parent)
-	local inst = Instance.new(class)
+	local i = Instance.new(class)
 	for k, v in pairs(props) do
-		inst[k] = v
+		i[k] = v
 	end
-	if parent then inst.Parent = parent end
-	return inst
+	i.Parent = parent
+	return i
 end
 
-local function corner(inst, radius)
+local function corner(i, r)
 	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, radius)
-	c.Parent = inst
-	return c
+	c.CornerRadius = UDim.new(0, r)
+	c.Parent = i
 end
 
-local function stroke(inst, color, thickness, transparency)
+local function stroke(i, col, th, tr)
 	local s = Instance.new("UIStroke")
-	s.Color = color
-	s.Thickness = thickness
-	s.Transparency = transparency or 0
-	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	s.Parent = inst
-	return s
+	s.Color = col
+	s.Thickness = th
+	s.Transparency = tr or 0
+	s.Parent = i
 end
 
 local function drag(frame, handle)
-	local dragging, startPos, startFrame
+	local dragging = false
+	local startPos, startFrame
 	handle.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1
-		or input.UserInputType == Enum.UserInputType.Touch then
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
 			startPos = input.Position
 			startFrame = frame.Position
-			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End then
-					dragging = false
-				end
-			end)
+		end
+	end)
+	UIS.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
 		end
 	end)
 	UIS.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-		or input.UserInputType == Enum.UserInputType.Touch) then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			local d = input.Position - startPos
-			frame.Position = UDim2.new(
-				startFrame.X.Scale, startFrame.X.Offset + d.X,
-				startFrame.Y.Scale, startFrame.Y.Offset + d.Y
-			)
+			frame.Position = UDim2.new(startFrame.X.Scale, startFrame.X.Offset + d.X, startFrame.Y.Scale, startFrame.Y.Offset + d.Y)
 		end
 	end)
 end
 
--- ================= MÓDULO: INFINITE JUMP =================
-UIS.JumpRequest:Connect(function()
-	if not state.infJump then return end
-	local char = LP.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if hum then
-		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+pcall(function()
+	local p = (gethui and gethui()) or game:GetService("CoreGui")
+	local o = p:FindFirstChild("BoosTly")
+	if o then
+		o:Destroy()
 	end
 end)
 
--- ================= MÓDULO: HITBOX ESP =================
-local boxes = {}
-local espConns = {}
-
-local function removeBox(plr)
-	if boxes[plr] then
-		boxes[plr]:Destroy()
-		boxes[plr] = nil
-	end
-end
-
-local function addBox(plr)
-	if not state.esp or plr == LP then return end
-	local char = plr.Character
-	if not char then return end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	local hrp = char:FindFirstChild("HumanoidRootPart")
-	if not hrp or not hum or hum.Health <= 0 then return end
-	removeBox(plr)
-
-	local box = Instance.new("BoxHandleAdornment")
-	box.Name = "BoosTlyHitbox"
-	box.Adornee = hrp
-	box.AlwaysOnTop = true
-	box.ZIndex = 5
-	box.Transparency = 0.55
-	box.Color3 = ACCENT
-	box.Size = Vector3.new(4, 5, 4) * state.hitbox
-	box.Parent = hrp
-	boxes[plr] = box
-end
-
-local function refreshBoxSizes()
-	for _, box in pairs(boxes) do
-		if box and box.Parent then
-			box.Size = Vector3.new(4, 5, 4) * state.hitbox
-		end
-	end
-end
-
-local function startEsp()
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LP then addBox(plr) end
-	end
-	table.insert(espConns, Players.PlayerAdded:Connect(function(plr)
-		if plr == LP then return end
-		addBox(plr)
-		table.insert(espConns, plr.CharacterAdded:Connect(function()
-			task.wait(0.6)
-			addBox(plr)
-		end))
-	end))
-	table.insert(espConns, Players.PlayerRemoving:Connect(function(plr)
-		removeBox(plr)
-	end))
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LP then
-			table.insert(espConns, plr.CharacterAdded:Connect(function()
-				task.wait(0.6)
-				addBox(plr)
-			end))
-		end
-	end
-end
-
-local function stopEsp()
-	for _, c in ipairs(espConns) do
-		pcall(function() c:Disconnect() end)
-	end
-	espConns = {}
-	for plr in pairs(boxes) do
-		removeBox(plr)
-	end
-end
-
--- ================= MÓDULO: AIM ASSIST =================
-local targetCircle, fovCircle
-if Drawing then
-	pcall(function()
-		targetCircle = Drawing.new("Circle")
-		targetCircle.Thickness = 2
-		targetCircle.Filled = false
-		targetCircle.Color = ACCENT
-		targetCircle.Transparency = 1
-		targetCircle.Visible = false
-
-		fovCircle = Drawing.new("Circle")
-		fovCircle.Thickness = 1
-		fovCircle.Filled = false
-		fovCircle.Color = Color3.new(1, 1, 1)
-		fovCircle.Transparency = 0.22
-		fovCircle.Visible = false
-	end)
-end
-
-local function getTarget(cam, center)
-	local best, bestHead, bestDist
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LP then
-			local char = plr.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
-			if hum and head and hum.Health > 0 then
-				local sp, onScreen = cam:WorldToViewportPoint(head.Position)
-				if onScreen then
-					local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-					if d <= state.fov and (not bestDist or d < bestDist) then
-						best, bestHead, bestDist = plr, head, d
-					end
-				end
-			end
-		end
-	end
-	return best, bestHead
-end
-
-RunService.RenderStepped:Connect(function(dt)
-	local cam = workspace.CurrentCamera
-	if not cam then return end
-
-	if not state.aim then
-		if targetCircle then targetCircle.Visible = false end
-		if fovCircle then fovCircle.Visible = false end
-		return
-	end
-
-	local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
-	if fovCircle then
-		fovCircle.Position = center
-		fovCircle.Radius = state.fov
-		fovCircle.Visible = true
-	end
-
-	local plr, head = getTarget(cam, center)
-	if not plr or not head then
-		if targetCircle then targetCircle.Visible = false end
-		return
-	end
-
-	local sp = cam:WorldToViewportPoint(head.Position)
-	if targetCircle then
-		local dist = (head.Position - cam.CFrame.Position).Magnitude
-		targetCircle.Position = Vector2.new(sp.X, sp.Y)
-		targetCircle.Radius = math.clamp(2200 / math.max(dist, 1), 14, 70)
-		targetCircle.Visible = true
-	end
-
-	local goal = CFrame.lookAt(cam.CFrame.Position, head.Position)
-	local base = state.aimFast and 0.30 or 0.05
-	local alpha = math.clamp(base * (dt * 60), 0, 1)
-	cam.CFrame = cam.CFrame:Lerp(goal, alpha)
+local gui = Instance.new("ScreenGui")
+gui.Name = "BoosTly"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 999
+local okParent = pcall(function()
+	gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
 end)
+if not okParent or not gui.Parent then
+	gui.Parent = LP:WaitForChild("PlayerGui")
+end
 
--- ================= UI =================
-local gui = new("ScreenGui", {
-	Name = "BoosTly",
-	ResetOnSpawn = false,
-	IgnoreGuiInset = true,
-	DisplayOrder = 999,
-	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-}, parentGui)
-
--- Ventana
 local win = new("Frame", {
 	Size = UDim2.fromOffset(400, 540),
 	Position = UDim2.new(0.5, -200, 0.5, -270),
@@ -279,7 +98,7 @@ local win = new("Frame", {
 	BorderSizePixel = 0,
 }, gui)
 corner(win, 12)
-stroke(win, ACCENT, 1, 0.65)
+stroke(win, ACCENT, 1, 0.6)
 
 local titleBar = new("Frame", {
 	Size = UDim2.new(1, 0, 0, 40),
@@ -308,13 +127,10 @@ local closeBtn = new("TextButton", {
 	TextSize = 15,
 	TextColor3 = TEXT,
 	Text = "X",
-	AutoButtonColor = false,
 }, titleBar)
 corner(closeBtn, 8)
-
 drag(win, titleBar)
 
--- Botón flotante
 local floatBtn = new("TextButton", {
 	Size = UDim2.fromOffset(46, 46),
 	Position = UDim2.new(0, 40, 0.5, -23),
@@ -324,25 +140,22 @@ local floatBtn = new("TextButton", {
 	TextSize = 22,
 	TextColor3 = Color3.new(1, 1, 1),
 	Text = "≡",
-	AutoButtonColor = false,
 	Visible = false,
 	ZIndex = 50,
 }, gui)
 corner(floatBtn, 23)
-stroke(floatBtn, Color3.new(1, 1, 1), 1, 0.5)
 drag(floatBtn, floatBtn)
 
 closeBtn.MouseButton1Click:Connect(function()
 	win.Visible = false
 	floatBtn.Visible = true
 end)
-
 floatBtn.MouseButton1Click:Connect(function()
 	win.Visible = true
 	floatBtn.Visible = false
-end)
-
--- ================= PANTALLA DE CONTRASEÑA =================
+end)--==========================================================
+-- BoosTly  |  PARTE 2 de 4  (contraseña + controles)
+--==========================================================
 local passPanel = new("Frame", {
 	Size = UDim2.new(1, 0, 1, -40),
 	Position = UDim2.fromOffset(0, 40),
@@ -369,7 +182,6 @@ local box = new("TextBox", {
 	TextColor3 = TEXT,
 	PlaceholderText = "Contraseña...",
 	PlaceholderColor3 = MUTED,
-	Text = "",
 	ClearTextOnFocus = false,
 }, passPanel)
 corner(box, 8)
@@ -384,7 +196,6 @@ local enterBtn = new("TextButton", {
 	TextSize = 14,
 	TextColor3 = Color3.new(1, 1, 1),
 	Text = "Entrar",
-	AutoButtonColor = false,
 }, passPanel)
 corner(enterBtn, 8)
 
@@ -395,10 +206,8 @@ local err = new("TextLabel", {
 	Font = Enum.Font.Gotham,
 	TextSize = 12,
 	TextColor3 = Color3.fromRGB(255, 90, 90),
-	Text = "",
 }, passPanel)
 
--- ================= CONTENIDO =================
 local content = new("ScrollingFrame", {
 	Size = UDim2.new(1, 0, 1, -40),
 	Position = UDim2.fromOffset(0, 40),
@@ -475,7 +284,6 @@ local function createToggle(parent, text, default, callback)
 		BackgroundColor3 = OFF,
 		BorderSizePixel = 0,
 		Text = "",
-		AutoButtonColor = false,
 	}, row)
 	corner(btn, 11)
 	local knob = new("Frame", {
@@ -489,11 +297,11 @@ local function createToggle(parent, text, default, callback)
 	local value = default
 	local function apply()
 		if value then
-			Tween:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = ACCENT }):Play()
-			Tween:Create(knob, TweenInfo.new(0.12), { Position = UDim2.fromOffset(27, 3) }):Play()
+			btn.BackgroundColor3 = ACCENT
+			knob.Position = UDim2.fromOffset(27, 3)
 		else
-			Tween:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = OFF }):Play()
-			Tween:Create(knob, TweenInfo.new(0.12), { Position = UDim2.fromOffset(3, 3) }):Play()
+			btn.BackgroundColor3 = OFF
+			knob.Position = UDim2.fromOffset(3, 3)
 		end
 		callback(value)
 	end
@@ -502,9 +310,7 @@ local function createToggle(parent, text, default, callback)
 		value = not value
 		apply()
 	end)
-
 	apply()
-	return function(v) value = v; apply() end
 end
 
 local function createSegment(parent, options, default, callback)
@@ -532,7 +338,6 @@ local function createSegment(parent, options, default, callback)
 			TextSize = 12,
 			TextColor3 = TEXT,
 			Text = name,
-			AutoButtonColor = false,
 		}, row)
 		corner(b, 6)
 		buttons[name] = b
@@ -593,10 +398,9 @@ local function createSlider(parent, text, min, max, default, suffix, callback)
 		local rel = (x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1)
 		set(min + rel * (max - min))
 	end
-	local function bind(obj)
-		obj.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1
-			or input.UserInputType == Enum.UserInputType.Touch then
+	local function bind(o)
+		o.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				dragging = true
 				fromX(input.Position.X)
 			end
@@ -605,23 +409,189 @@ local function createSlider(parent, text, min, max, default, suffix, callback)
 	bind(track)
 	bind(knob)
 	UIS.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-		or input.UserInputType == Enum.UserInputType.Touch) then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			fromX(input.Position.X)
 		end
 	end)
 	UIS.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1
-		or input.UserInputType == Enum.UserInputType.Touch then
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = false
 		end
 	end)
-
 	set(default)
 	return set
 end
+--==========================================================
+-- BoosTly  |  PARTE 3 de 4  (módulos)
+--==========================================================
+UIS.JumpRequest:Connect(function()
+	if state.infJump then
+		local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		end
+	end
+end)
 
--- ================= SECCIONES =================
+local boxes = {}
+local espConns = {}
+
+local function removeBox(plr)
+	if boxes[plr] then
+		boxes[plr]:Destroy()
+		boxes[plr] = nil
+	end
+end
+
+local function addBox(plr)
+	if not state.esp or plr == LP then
+		return
+	end
+	local char = plr.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hrp or not hum or hum.Health <= 0 then
+		return
+	end
+	removeBox(plr)
+	local b = Instance.new("BoxHandleAdornment")
+	b.Name = "BoosTlyHitbox"
+	b.Adornee = hrp
+	b.AlwaysOnTop = true
+	b.ZIndex = 5
+	b.Transparency = 0.55
+	b.Color3 = ACCENT
+	b.Size = Vector3.new(4, 5, 4) * state.hitbox
+	b.Parent = hrp
+	boxes[plr] = b
+end
+
+local function refreshBoxSizes()
+	for _, b in pairs(boxes) do
+		if b and b.Parent then
+			b.Size = Vector3.new(4, 5, 4) * state.hitbox
+		end
+	end
+end
+
+local function startEsp()
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LP then
+			addBox(plr)
+			table.insert(espConns, plr.CharacterAdded:Connect(function()
+				task.wait(0.6)
+				addBox(plr)
+			end))
+		end
+	end
+	table.insert(espConns, Players.PlayerAdded:Connect(function(plr)
+		if plr == LP then
+			return
+		end
+		addBox(plr)
+		table.insert(espConns, plr.CharacterAdded:Connect(function()
+			task.wait(0.6)
+			addBox(plr)
+		end))
+	end))
+	table.insert(espConns, Players.PlayerRemoving:Connect(function(plr)
+		removeBox(plr)
+	end))
+end
+
+local function stopEsp()
+	for _, c in ipairs(espConns) do
+		pcall(function()
+			c:Disconnect()
+		end)
+	end
+	espConns = {}
+	for plr in pairs(boxes) do
+		removeBox(plr)
+	end
+end
+
+local targetCircle, fovCircle
+if Drawing then
+	pcall(function()
+		targetCircle = Drawing.new("Circle")
+		targetCircle.Thickness = 2
+		targetCircle.Filled = false
+		targetCircle.Color = ACCENT
+		targetCircle.Transparency = 1
+		targetCircle.Visible = false
+		fovCircle = Drawing.new("Circle")
+		fovCircle.Thickness = 1
+		fovCircle.Filled = false
+		fovCircle.Color = Color3.new(1, 1, 1)
+		fovCircle.Transparency = 0.22
+		fovCircle.Visible = false
+	end)
+end
+
+local function getTarget(cam, center)
+	local best, bestHead, bestDist
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LP then
+			local char = plr.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
+			if hum and head and hum.Health > 0 then
+				local sp, onScreen = cam:WorldToViewportPoint(head.Position)
+				if onScreen then
+					local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+					if d <= state.fov and (not bestDist or d < bestDist) then
+						best, bestHead, bestDist = plr, head, d
+					end
+				end
+			end
+		end
+	end
+	return best, bestHead
+end
+
+RunService.RenderStepped:Connect(function(dt)
+	local cam = workspace.CurrentCamera
+	if not cam then
+		return
+	end
+	if not state.aim then
+		if targetCircle then
+			targetCircle.Visible = false
+		end
+		if fovCircle then
+			fovCircle.Visible = false
+		end
+		return
+	end
+	local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+	if fovCircle then
+		fovCircle.Position = center
+		fovCircle.Radius = state.fov
+		fovCircle.Visible = true
+	end
+	local plr, head = getTarget(cam, center)
+	if not plr or not head then
+		if targetCircle then
+			targetCircle.Visible = false
+		end
+		return
+	end
+	local sp = cam:WorldToViewportPoint(head.Position)
+	if targetCircle then
+		local dist = (head.Position - cam.CFrame.Position).Magnitude
+		targetCircle.Position = Vector2.new(sp.X, sp.Y)
+		targetCircle.Radius = math.clamp(2200 / math.max(dist, 1), 14, 70)
+		targetCircle.Visible = true
+	end
+	local goal = CFrame.lookAt(cam.CFrame.Position, head.Position)
+	local base = state.aimFast and 0.30 or 0.05
+	local alpha = math.clamp(base * (dt * 60), 0, 1)
+	cam.CFrame = cam.CFrame:Lerp(goal, alpha)
+end)
+--==========================================================
+-- BoosTly  |  PARTE 4 de 4  (secciones + arranque)
+--==========================================================
 local sJump = section("Movimiento")
 createToggle(sJump, "Infinite Jump", false, function(v)
 	state.infJump = v
@@ -641,7 +611,11 @@ end)
 local sEsp = section("ESP")
 createToggle(sEsp, "Hitbox en jugadores", false, function(v)
 	state.esp = v
-	if v then startEsp() else stopEsp() end
+	if v then
+		startEsp()
+	else
+		stopEsp()
+	end
 end)
 local setHitbox = createSlider(sEsp, "Tamaño de hitbox", 0.5, 3.0, 1.0, "x", function(v)
 	state.hitbox = v
@@ -655,7 +629,6 @@ local normalBtn = new("TextButton", {
 	TextSize = 12,
 	TextColor3 = TEXT,
 	Text = "Tamaño normal (1.0x)",
-	AutoButtonColor = false,
 }, sEsp)
 corner(normalBtn, 6)
 normalBtn.MouseButton1Click:Connect(function()
@@ -671,7 +644,6 @@ new("TextLabel", {
 	Text = ScriptName .. "  •  v1.0",
 }, content)
 
--- ================= LOGIN =================
 local function submit()
 	if box.Text == PASSWORD then
 		passPanel.Visible = false
@@ -684,126 +656,9 @@ end
 
 enterBtn.MouseButton1Click:Connect(submit)
 box.FocusLost:Connect(function(enter)
-	if enter then submit() end
-end)
-
-task.defer(function()
-	pcall(function() box:CaptureFocus() end)
-end)
--- ================= EXTRA: SPEED =================
-local sExtra = section("Extras")
-local speedOn = false
-local speedValue = 60
-
-createToggle(sExtra, "Speed", false, function(v)
-	speedOn = v
-	if not v then
-		local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-		if hum then hum.WalkSpeed = 16 end
+	if enter then
+		submit()
 	end
 end)
 
-createSlider(sExtra, "Velocidad", 16, 250, 60, "", function(v)
-	speedValue = v
-end)
-
-task.spawn(function()
-	while task.wait(0.1) do
-		if speedOn then
-			local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-			if hum and hum.WalkSpeed ~= speedValue then
-				hum.WalkSpeed = speedValue
-			end
-		end
-	end
-end)
-
--- ================= EXTRA: FLY =================
-local flyOn = false
-local flySpeed = 50
-local flyBV, flyBG, flyConn
-
-local function stopFly()
-	flyOn = false
-	if flyConn then flyConn:Disconnect(); flyConn = nil end
-	if flyBV then flyBV:Destroy(); flyBV = nil end
-	if flyBG then flyBG:Destroy(); flyBG = nil end
-	local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-	if hum then hum.PlatformStand = false end
-end
-
-local function startFly()
-	local char = LP.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not hrp then return end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if hum then hum.PlatformStand = true end
-
-	flyOn = true
-	flyBG = Instance.new("BodyGyro")
-	flyBG.P = 9e4
-	flyBG.MaxTorque = Vector3.new(9e4, 9e4, 9e4)
-	flyBG.CFrame = hrp.CFrame
-	flyBG.Parent = hrp
-
-	flyBV = Instance.new("BodyVelocity")
-	flyBV.Velocity = Vector3.zero
-	flyBV.MaxForce = Vector3.new(9e4, 9e4, 9e4)
-	flyBV.Parent = hrp
-
-	flyConn = RunService.RenderStepped:Connect(function()
-		if not flyOn then return end
-		local cam = workspace.CurrentCamera
-		if not cam or not hrp.Parent then return end
-		local dir = Vector3.zero
-		if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
-		if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
-		if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
-		if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
-		if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
-		if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then dir -= Vector3.yAxis end
-		if dir.Magnitude > 0 then dir = dir.Unit end
-		flyBV.Velocity = dir * flySpeed
-		flyBG.CFrame = cam.CFrame
-	end)
-end
-
-createToggle(sExtra, "Fly (WASD + Space/Shift)", false, function(v)
-	if v then startFly() else stopFly() end
-end)
-
-createSlider(sExtra, "Velocidad de vuelo", 10, 200, 50, "", function(v)
-	flySpeed = v
-end)
-
--- ================= EXTRA: FULLBRIGHT =================
-local light = game:GetService("Lighting")
-local lightBackup = {}
-
-createToggle(sExtra, "Fullbright", false, function(v)
-	if v then
-		lightBackup = {
-			Brightness = light.Brightness,
-			Ambient = light.Ambient,
-			OutdoorAmbient = light.OutdoorAmbient,
-			FogEnd = light.FogEnd,
-		}
-		light.Brightness = 3
-		light.Ambient = Color3.fromRGB(200, 200, 200)
-		light.OutdoorAmbient = Color3.fromRGB(200, 200, 200)
-		light.FogEnd = 100000
-	else
-		for k, val in pairs(lightBackup) do
-			pcall(function() light[k] = val end)
-		end
-	end
-end)
-
-new("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 18),
-	BackgroundTransparency = 1,
-	Font = Enum.Font.Gotham,
-	TextSize = 10,
-	TextColor3 = MUTED,
-	Text = ScriptName .. "  •  v1.1",
-}, content)
+print("[BoosTly] cargado correctamente")
